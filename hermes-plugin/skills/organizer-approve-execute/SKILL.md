@@ -14,4 +14,5 @@ Use `organizer_approve` then `organizer_execute`. The gates are the point; never
 - Pass `execute: true` only after the user's explicit yes on that exact plan. A casual ack or reaction is never a yes.
 - If any item is missing, changed, renamed, or outside the approved folder, stop that item and report it. Do not execute the rest on a guess.
 - If a run stops partway, the error says how many files were already changed. Report that number, and do not re-run until the user has seen it.
+- With `place: "computer"` these are real files on the user's own computer. Name the folder when you ask for their yes, and leave `log_path` out: each folder has its own log.
 - Nothing is ever deleted. Every executed change is written to the execution log and verified live afterwards.

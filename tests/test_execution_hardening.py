@@ -87,7 +87,7 @@ def test_a_local_scan_is_refused_with_the_real_reason(monkeypatch):
     fake = _drive(monkeypatch)
     doc = _proposals_doc([_entry(file_id="/home/me/IMG_1.jpg")])
     planned = ex.plan(doc, _approve(doc), ex.DriveWriter())
-    assert "only Google Drive files" in planned["refused"][0]
+    assert "can only be looked at" in planned["refused"][0]
     assert fake.writes == []
 
 

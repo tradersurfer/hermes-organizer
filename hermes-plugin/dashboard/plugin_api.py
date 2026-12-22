@@ -239,7 +239,7 @@ def _call_tool(name: str, args: dict, **kwargs) -> dict:
         return {"status": "error", "error": f"{name} failed: {exc}"}
 
 
-# One Drive-changing run at a time. This lock keeps two runs from
+# One file-changing run at a time. This lock keeps two runs from
 # interleaving; it grants nothing. Permission to write is the core's
 # single-use token, minted inside the handler for that one call.
 _RUN_LOCK = threading.Lock()
@@ -252,7 +252,7 @@ _BUSY = {
 
 
 async def _call_writer(name: str, args: dict) -> dict:
-    """Call a handler that may change Drive, one at a time, off the loop."""
+    """Call a handler that may change files, one at a time, off the loop."""
 
     def work() -> dict:
         if not args.get("execute"):
@@ -376,6 +376,21 @@ def _open_batches(approvals: list[str], logs: list[list[dict]],
     return out
 
 
+def _log_store(name: str) -> dict | None:
+    """The place a log's changes were made in; None is Google Drive."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        for record in _read_jsonl(name):
+            if "file_id" in record:
+                return record.get("store")
+    return None
+
+
+def _latest_log_of(logs: list[str], store: dict | None) -> str | None:
+    """The newest log of one place, so Check and Undo work on the files
+    the pane is showing."""
+    return _latest([n for n in logs if _log_store(n) == store])
+
+
 def _build_board(file: str | None) -> dict:
     tools_mod, err = _load_tools()
     if tools_mod is None or tools_mod._CORE is None:
@@ -399,12 +414,19 @@ def _build_board(file: str | None) -> dict:
         "batches": _open_batches(files["approvals"], logs, tools_mod.board),
         "undoable": 0,
     }
+    store = None
+    if chosen:
+        doc = _read_json(chosen)
+        store = doc.get("store")
+        out["log_file"] = _latest_log_of(files["logs"], store)
+    elif out["log_file"]:
+        store = _log_store(out["log_file"])
+    out["place"] = "computer" if store else "drive"
     if out["log_file"]:
         with contextlib.suppress(OSError, ValueError):
             out["undoable"] = len(tools_mod.board.active_records(
                 _read_jsonl(out["log_file"])))
     if chosen:
-        doc = _read_json(chosen)
         out.update(tools_mod.board.build_board(doc, approvals, logs))
         out["generated_at"] = doc.get("generated_at")
         out["source"] = doc.get("source")
@@ -545,19 +567,21 @@ async def post_execute(body: dict) -> dict:
         _refuse_credentials(body)
         proposals_path = _safe_path(body["proposals_file"])
         approvals_path = _safe_path(body["approvals_file"])
-        log_path = _safe_path(body.get("log_file") or "execution-log.jsonl")
+        # Left out, the tool picks the log that belongs to these files.
+        log = ({"log_path": _safe_path(body["log_file"])}
+               if body.get("log_file") else {})
         do_execute = _execute_flag(body)
     except (KeyError, ValueError) as exc:
         return {"status": "error", "error": str(exc)}
     out = await _call_writer("organizer_execute", {
         "proposals_path": proposals_path,
         "approvals_path": approvals_path,
-        "log_path": log_path,
+        **log,
         "execute": do_execute,
     })
     if out.get("mode") == "executed":
         _broadcast("execution.updated",
-                   {"log_path": log_path,
+                   {"log_path": out.get("log_path"),
                     "executed": len(out.get("executed", []))})
     return out
 
@@ -566,8 +590,8 @@ async def post_execute(body: dict) -> dict:
 async def post_rollback(body: dict) -> dict:
     """Dry-run the restore plan by default; restores on execute: true.
 
-    Never deletes anything; a file missing from Drive is reported
-    and skipped.
+    Never deletes anything; a missing file is reported and
+    skipped.
     """
     try:
         _refuse_credentials(body)
@@ -626,6 +650,50 @@ async def post_demo(body: dict) -> dict:
         _DEMO_SCAN = asyncio.ensure_future(asyncio.to_thread(
             _call_tool, "organizer_scan",
             {"drive_folder_id": out["folder_id"], "vision": "off"}))
+    return out
+
+
+# A first scan from the pane reads this many files, newest first. There is
+# no stop button, and a full Downloads folder can take an hour to read.
+_PANE_SCAN_LIMIT = 50
+_PANE_SCAN = None
+
+
+def _check_scan() -> dict:
+    """The Downloads folder, when a scan may start now."""
+    tools_mod, err = _load_tools()
+    if tools_mod is None or tools_mod._CORE is None:
+        return {"status": "error", "error": err or tools_mod._CORE_ERROR}
+    activity = tools_mod.workspace.read_activity() or {}
+    if _RUN_LOCK.locked() or activity.get("phase") == "running":
+        return dict(_BUSY)
+    folder = os.path.join(os.path.expanduser("~"), "Downloads")
+    if not os.path.isdir(folder):
+        return {"status": "error",
+                "error": "There is no Downloads folder in the usual place. "
+                         "Ask Hermes to scan a folder by its full path."}
+    return {"status": "success", "folder": folder}
+
+
+@router.post("/scan")
+async def post_scan(body: dict) -> dict:
+    """Read the newest files in Downloads and propose names. Read-only,
+    and text recognition runs on this computer: nothing is sent anywhere.
+
+    Downloads is the only choice. Any other folder goes through the agent,
+    so a request to this backend can never name a path.
+    """
+    global _PANE_SCAN
+    if not isinstance(body, dict) or body != {"where": "downloads"}:
+        return {"status": "error", "error": "'where' must be \"downloads\""}
+    if _PANE_SCAN is not None and not _PANE_SCAN.done():
+        return dict(_BUSY)
+    out = await asyncio.to_thread(_check_scan)
+    if out["status"] == "success":
+        _PANE_SCAN = asyncio.ensure_future(asyncio.to_thread(
+            _call_tool, "organizer_scan",
+            {"folder": out["folder"], "vision": "off",
+             "limit": _PANE_SCAN_LIMIT}))
     return out
 
 

@@ -53,7 +53,8 @@ try:
         if _REPO_ROOT not in sys.path:
             sys.path.insert(0, _REPO_ROOT)
         from hermes_organizer import (  # noqa: E402
-            board, drive_channel, execution as _execution, workspace)
+            board, drive_channel, execution as _execution, local_drive,
+            workspace)
         from hermes_organizer.guards import credential_problem  # noqa: E402
         from hermes_organizer.indexer import DriveIndexer  # noqa: E402
         from hermes_organizer.ocr import VisionBridge  # noqa: E402
@@ -67,7 +68,8 @@ try:
             scan_drive_sample, scan_local_folder)
     else:
         from .hermes_organizer import (
-            board, drive_channel, execution as _execution, workspace)
+            board, drive_channel, execution as _execution, local_drive,
+            workspace)
         from .hermes_organizer.guards import credential_problem
         from .hermes_organizer.indexer import DriveIndexer
         from .hermes_organizer.ocr import VisionBridge
@@ -160,6 +162,13 @@ def _flag(args: dict, key: str) -> bool:
     return value
 
 
+def _where(store: dict | None) -> dict:
+    """Where a run works, in the terms the pane and the agent use."""
+    if store:
+        return {"place": "computer", "folder": store["root"]}
+    return {"place": "drive"}
+
+
 def _vision_bridge(provider: str):
     """Build a VisionBridge, or return (None, note) when unusable.
 
@@ -244,8 +253,11 @@ def organizer_scan(args, **kwargs) -> str:
         if bool(folder) == bool(drive_folder_id):
             return _err("Pass 'folder' (local path) or 'drive_folder_id', "
                         "one of the two.")
-        if folder and not os.path.isdir(folder):
-            return _err(f"Folder not found: {folder}")
+        if folder:
+            folder = os.path.abspath(os.path.expanduser(folder))
+            local_drive.refuse_in_demo()
+            if not os.path.isdir(folder):
+                return _err(f"Folder not found: {folder}")
         vision_mode = parsed.get("vision", "auto")
         if vision_mode not in ("off", "auto", "always"):
             return _err("vision must be 'off', 'auto', or 'always'.")
@@ -279,6 +291,7 @@ def organizer_scan(args, **kwargs) -> str:
             activity.update(done=done, total=total, current=name)
 
         skipped: list[dict] = []
+        left_out: list[int] = []
 
         def skip(name, reason):
             skipped.append({"name": name, "reason": reason})
@@ -286,6 +299,7 @@ def organizer_scan(args, **kwargs) -> str:
         shared = {"vision": vision, "vision_mode": vision_mode,
                   "on_progress": progress, "seen": seen, "on_skip": skip}
         audit_log = _path(parsed, "audit_log")
+        store = look_only = None
         if drive_folder_id:
             download_dir = parsed.get("download_dir") or tempfile.mkdtemp(
                 prefix="hermes-organizer-drive-")
@@ -296,7 +310,11 @@ def organizer_scan(args, **kwargs) -> str:
             source = (f"Google Drive folder {drive_folder_id} "
                       f"(read-only, limit {limit})")
         else:
-            results = scan_local_folder(folder, audit_log, **shared)
+            limit = parsed.get("limit")
+            results = scan_local_folder(
+                folder, audit_log, on_left_out=left_out.append,
+                limit=int(limit) if limit is not None else None, **shared)
+            results, store, look_only = local_drive.register(folder, results)
             source = f"local folder {folder}"
 
         summary = {**_results_summary(results), "files_skipped": len(skipped)}
@@ -315,11 +333,13 @@ def organizer_scan(args, **kwargs) -> str:
                 "source": source,
                 "action": "propose-only (read-only scan)",
                 "vision_mode": vision_mode,
+                **({"store": store} if store else {}),
                 **summary,
                 "results": [r.model_dump() for r in results],
             })
         if proposals_path:
-            write_proposals(results, proposals_path, source=source)
+            write_proposals(results, proposals_path, source=source,
+                            store=store)
         if seen is not None:
             seen.save()
         activity.finish(warning)
@@ -327,6 +347,9 @@ def organizer_scan(args, **kwargs) -> str:
             "source": source, "vision_note": vision_note,
             "warning": warning, "skipped": skipped,
             "report_path": report_path, "proposals_path": proposals_path,
+            **({"not_scanned": left_out[0]} if left_out else {}),
+            **({"look_only": f"Files in this folder can be scanned but not "
+                             f"moved: {look_only}."} if look_only else {}),
             **summary,
             "results": [_compact(r) for r in results],
         })
@@ -357,7 +380,8 @@ def organizer_propose(args, **kwargs) -> str:
         results = [OrganizerResult.model_validate(r)
                    for r in payload.get("results", [])]
         doc = write_proposals(results, proposals_path,
-                              source=payload.get("source", ""))
+                              source=payload.get("source", ""),
+                              store=payload.get("store"))
         return _ok({
             "proposals_path": proposals_path,
             "entries": len(doc["proposals"]),
@@ -452,19 +476,21 @@ def organizer_execute(args, **kwargs) -> str:
         approvals_path = _path(parsed, "approvals_path")
         if not proposals_path or not approvals_path:
             return _err("Pass 'proposals_path' and 'approvals_path'.")
-        log_path = _path(parsed, "log_path", workspace.DEFAULT_LOG)
         root_folder_id = parsed.get("root_folder_id", "root")
         do_execute = _flag(parsed, "execute")
         proposals_doc = load_proposals(proposals_path)
         approvals_doc = load_approvals(approvals_path)
-        drive = _execution.DriveWriter()
+        drive = local_drive.writer_for(proposals_doc.get("store"))
+        where = _where(proposals_doc.get("store"))
+        log_path = _path(parsed, "log_path", local_drive.log_name(
+            drive.store["root"]) if drive.store else workspace.DEFAULT_LOG)
         if not do_execute:
             planned = _execution.plan(
                 proposals_doc, approvals_doc, drive,
                 root_folder_id=root_folder_id,
             )
             return _ok({
-                "mode": "dry-run",
+                "mode": "dry-run", **where,
                 "refused": planned["refused"],
                 "steps": planned["steps"],
                 "skipped": planned["skipped"],
@@ -488,7 +514,7 @@ def organizer_execute(args, **kwargs) -> str:
             root_folder_id=root_folder_id, on_progress=progress,
         )
         out = {
-            "mode": "executed",
+            "mode": "executed", **where,
             "executed": report["executed"],
             "skipped": report["skipped"],
             "folders_created": report["folders_created"],
@@ -531,9 +557,11 @@ def organizer_verify(args, **kwargs) -> str:
         log_path = _path(parsed, "log_path")
         if not log_path:
             return _err("Pass 'log_path'.")
+        store = local_drive.store_of_log(_execution.load_log(log_path))
         verification = _execution.verify_log(
-            log_path, _execution.DriveWriter())
+            log_path, local_drive.writer_for(store))
         return _ok({
+            **_where(store),
             "log_path": log_path,
             "verified_ok": sum(1 for v in verification if v["ok"]),
             "total": len(verification),
@@ -558,15 +586,17 @@ def organizer_rollback(args, **kwargs) -> str:
         if not log_path:
             return _err("Pass 'log_path'.")
         do_execute = _flag(parsed, "execute")
+        records = _execution.load_log(log_path)
+        store = local_drive.store_of_log(records)
         token = (_execution.mint_write_token(_execution.hashes_of(
-            _execution.active_records(_execution.load_log(log_path))))
-            if do_execute else None)
+            _execution.active_records(records))) if do_execute else None)
         report = _execution.rollback(
-            log_path, _execution.DriveWriter(), execute=do_execute,
+            log_path, local_drive.writer_for(store), execute=do_execute,
             write_token=token,
         )
         out = {
             "mode": "executed" if do_execute else "dry-run",
+            **_where(store),
             "restored": report["restored"],
             "missing": report["missing"],
             "failed": report["failed"],

@@ -24,6 +24,7 @@ MOCK_DIR = os.path.join(REPO_ROOT, "mock_samples")
 from test_execution import FakeDrive, _base_files  # noqa: E402
 from hermes_organizer import execution as execution_mod  # noqa: E402
 from hermes_organizer.execution import DriveWriter  # noqa: E402
+from hermes_organizer.proposals import proposal_hash  # noqa: E402
 
 TOOLS = [
     "organizer_scan",
@@ -209,6 +210,20 @@ def test_propose_approve_round_trip(tools, tmp_path):
 
 # --- execute gates, on the in-memory fake Drive ---
 
+def on_drive(path):
+    """Turn a scanned folder's proposals into a Drive scan's, so a test can
+    follow them through the fake Drive."""
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc.pop("store")
+    for e in doc["proposals"]:
+        e["source_folder_ids"] = None
+        e["proposal_hash"] = proposal_hash(
+            e["file_id"], e["proposed_filename"], e["target_folder_path"])
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+
+
 def _fake_drive(monkeypatch, files):
     fake = FakeDrive(files)
     monkeypatch.setattr(DriveWriter, "_run", fake.fake_run)
@@ -227,6 +242,7 @@ def _scan_and_approve(tools, tmp_path):
         "scan_report": str(tmp_path / "scan.json"),
         "proposals_path": str(tmp_path / "proposals.json"),
     })
+    on_drive(tmp_path / "proposals.json")
     with open(tmp_path / "proposals.json", encoding="utf-8") as fh:
         doc = json.load(fh)
     actionable = [e for e in doc["proposals"] if e["proposed_filename"]]
@@ -354,4 +370,4 @@ def test_demo_flow_runs_clean():
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "DEMO OK" in proc.stdout
     assert "0 writes" in proc.stdout  # dry-run step proves zero writes
-    assert "no real Drive writes" in proc.stdout
+    assert "no real files" in proc.stdout

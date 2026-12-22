@@ -2,11 +2,11 @@
 
 Runs the whole loop against MOCK samples only:
   scan -> propose -> approve -> dry-run execute -> execute -> verify
-  -> rollback (dry-run) -> HTML report.
+  -> rollback -> HTML report.
 
-No network, no credentials, no real Drive. Vision is off (local OCR
-only). The Drive is an in-memory fake; the only writes are to a temp
-dir this script creates. Run from the plugin root:
+No network, no credentials, no Google Drive. Vision is off (local OCR
+only). The files it renames and moves are mock images in a temp dir this
+script creates. Run from the plugin root:
   python demo/demo_flow.py
 
 The approval in step 3 is a DEMO fixture — it stands in for the
@@ -93,12 +93,9 @@ def _call(tools, fn_name, args):
 def main() -> int:
     use_hermes_python()
     tools = load_tools()
-    execution = tools._execution
-    demo_drive = importlib.import_module(
-        execution.__name__.rpartition(".")[0] + ".demo_drive")
-    DriveWriter = execution.DriveWriter
-
     tmp = tempfile.mkdtemp(prefix="hermes-organizer-demo-")
+    # The record of what moved goes in the work folder too.
+    os.environ["ORGANIZER_DATA_DIR"] = tmp
     print("HERMES ORGANIZER PLUGIN — demo flow (mock samples only)")
     print(f"work dir: {tmp}")
 
@@ -139,79 +136,57 @@ def main() -> int:
     print(f"[3] APPROVE (demo fixture): {approved['approved_count']} of "
           f"{approved['total_entries']} entries")
 
-    # Demo Drive seeded from the scan: every mock file lives in demo-src.
-    files = [{
-        "id": e["file_id"], "name": e["original_name"],
-        "mimeType": "image/png", "parents": ["demo-src"],
-    } for e in proposals_doc["proposals"]]
-    fake = demo_drive.DemoDrive(files)
-    real_run = DriveWriter._run
-    DriveWriter._run = lambda self, args: fake.run(args)
-    try:
-        # [4] dry-run execute — zero writes, plan matches the approval
-        planned = _call(tools, "organizer_execute", {
-            "proposals_path": os.path.join(tmp, "proposals.json"),
-            "approvals_path": os.path.join(tmp, "approvals.json"),
-            "log_path": os.path.join(tmp, "execution-log.jsonl"),
-        })
-        assert planned["mode"] == "dry-run", planned
-        assert not planned["refused"], planned["refused"]
-        assert len(planned["steps"]) == len(actionable), planned
-        assert fake.writes == [], f"dry-run wrote: {fake.writes}"
-        print(f"[4] DRY-RUN: {len(planned['steps'])} steps, "
-              f"{len(planned['skipped'])} skipped, "
-              f"{len(planned['new_folders'])} new folders, "
-              "0 writes")
+    def on_disk():
+        return sorted(os.path.relpath(os.path.join(where, name), mock_dir)
+                      for where, _dirs, names in os.walk(mock_dir)
+                      for name in names)
 
-        # [5] execute for real (against the demo Drive only)
-        report = _call(tools, "organizer_execute", {
-            "proposals_path": os.path.join(tmp, "proposals.json"),
-            "approvals_path": os.path.join(tmp, "approvals.json"),
-            "log_path": os.path.join(tmp, "execution-log.jsonl"),
-            "execute": True,
-        })
-        assert len(report["executed"]) == len(actionable), report
-        assert all(v["ok"] for v in report["verification"]), report
-        print(f"[5] EXECUTE: {len(report['executed'])} executed, "
-              f"verification {len(report['verification'])}/"
-              f"{len(report['verification'])} ok, "
-              f"writes: {len(fake.writes)}")
+    before = on_disk()
+    run = {"proposals_path": os.path.join(tmp, "proposals.json"),
+           "approvals_path": os.path.join(tmp, "approvals.json"),
+           "log_path": os.path.join(tmp, "execution-log.jsonl")}
 
-        # [6] verify the log (read-only)
-        verified = _call(tools, "organizer_verify", {
-            "log_path": os.path.join(tmp, "execution-log.jsonl"),
-        })
-        assert verified["verified_ok"] == verified["total"] > 0, verified
-        print(f"[6] VERIFY: {verified['verified_ok']}/"
-              f"{verified['total']} ok")
+    # [4] dry-run execute: the plan matches the approval, nothing moves
+    planned = _call(tools, "organizer_execute", run)
+    assert planned["mode"] == "dry-run", planned
+    assert not planned["refused"], planned["refused"]
+    assert len(planned["steps"]) == len(actionable), planned
+    assert on_disk() == before, "dry-run moved a file"
+    print(f"[4] DRY-RUN: {len(planned['steps'])} steps, "
+          f"{len(planned['skipped'])} skipped, "
+          f"{len(planned['new_folders'])} new folders, 0 writes")
 
-        # [7] rollback, dry-run only — restores are listed, nothing written
-        writes_before = len(fake.writes)
-        rolled = _call(tools, "organizer_rollback", {
-            "log_path": os.path.join(tmp, "execution-log.jsonl"),
-        })
-        assert rolled["mode"] == "dry-run", rolled
-        assert len(rolled["would_restore"]) == len(actionable), rolled
-        assert len(fake.writes) == writes_before
-        print(f"[7] ROLLBACK (dry-run): {len(rolled['would_restore'])} "
-              "would restore, 0 new writes")
+    # [5] execute for real, on the mock files only
+    report = _call(tools, "organizer_execute", {**run, "execute": True})
+    assert len(report["executed"]) == len(actionable), report
+    assert all(v["ok"] for v in report["verification"]), report
+    print(f"[5] EXECUTE: {len(report['executed'])} executed, "
+          f"verification {len(report['verification'])}/"
+          f"{len(report['verification'])} ok")
 
-        # [8] HTML report
-        rendered = _call(tools, "organizer_report", {
-            "scan_report": os.path.join(tmp, "scan.json"),
-            "image_dir": mock_dir,
-            "out_path": os.path.join(tmp, "report.html"),
-        })
-        print(f"[8] REPORT: {rendered['files']} files -> "
-              f"{rendered['out_path']}")
-    finally:
-        # Restore the stubbed Drive channel. There is no write flag
-        # to reset: write authorization is per-call (minted tokens),
-        # so nothing lingers after the demo.
-        DriveWriter._run = real_run
+    # [6] verify the log (read-only)
+    verified = _call(tools, "organizer_verify", {"log_path": run["log_path"]})
+    assert verified["verified_ok"] == verified["total"] > 0, verified
+    print(f"[6] VERIFY: {verified['verified_ok']}/{verified['total']} ok")
+
+    # [7] rollback: every file goes back to where it was
+    rolled = _call(tools, "organizer_rollback", {
+        "log_path": run["log_path"], "execute": True})
+    assert len(rolled["restored"]) == len(actionable), rolled
+    assert on_disk() == before, "undo did not restore everything"
+    print(f"[7] ROLLBACK: {len(rolled['restored'])} restored")
+
+    # [8] HTML report
+    rendered = _call(tools, "organizer_report", {
+        "scan_report": os.path.join(tmp, "scan.json"),
+        "image_dir": mock_dir,
+        "out_path": os.path.join(tmp, "report.html"),
+    })
+    print(f"[8] REPORT: {rendered['files']} files -> "
+          f"{rendered['out_path']}")
 
     print("DEMO OK — full loop on mocks, no network, no credentials, "
-          "no real Drive writes.")
+          "no real files.")
     return 0
 
 

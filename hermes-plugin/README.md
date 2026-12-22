@@ -1,6 +1,6 @@
 # Hermes Organizer for Hermes
 
-Finds unnamed images in Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked in Drive and can be undone. Nothing is ever deleted.
+Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
 - **Version:** 0.3.0 (what changed: the repository's CHANGELOG).
 - **A live pane in Hermes Desktop**, docked by your sessions: what needs your OK, what is approved, what is done, and progress while it runs.
@@ -19,11 +19,21 @@ Then in Hermes Desktop: **Capabilities → Plugins → Hermes Organizer → on**
 
 **There are two switches, and both start off.** `plugins enable` adds the plugin to `plugins.enabled` in `config.yaml`, which loads its Python: the tools and the pane's backend. The Desktop toggle shows the pane. If the pane says its backend is off, the first switch is the one that is missing. The restart matters too: Hermes loads the OCR package only when it starts.
 
-## Try it without a Google account
+## Organize a folder on your computer
 
-Open the Organizer pane and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo without a Google account. A "Demo Drive" badge shows while it is on.
+No Google account and no keys. Open the Organizer pane and click **Scan my Downloads folder**. It reads the 50 newest images and PDFs on the computer Hermes runs on and suggests names. Tick the ones you want, look at the preview, confirm. For any other folder, ask Hermes: "Scan C:\Users\me\Pictures\Phone and propose names."
 
-Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real Drive. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
+- Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
+- A name that is taken is never overwritten.
+- A file you edited, replaced or moved since the scan is left alone.
+- **Undo** puts files back under their old names. The folders it made stay, empty. A file you edited after it moved is not put back.
+- Links and hidden files are skipped. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
+
+## Try it without touching your files
+
+Open the Organizer pane and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo. A "Demo Drive" badge shows while it is on.
+
+Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real files. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
 
 `demo/demo_flow.py` runs the whole loop in a terminal instead.
 
@@ -67,9 +77,9 @@ An approval ties to one whole operation by a hash: the file, its name and folder
 ## What it touches
 
 - **Network:** Google Drive (list, read, create folder, rename and move) through Hermes's sign-in. With a vision key, the images it needs a second look at go to Cloudflare or Google Gemini. No telemetry.
-- **Files:** reads the folders you ask it to scan. Writes to its data folder, `<HERMES_HOME>/plugin-data/hermes-organizer/`, and to paths you name. Drive scans keep working copies of the images in a temporary folder.
+- **Files:** reads the folders you ask it to scan. Renames and moves only the files you approve, inside the folder you scanned. Writes to its data folder, `<HERMES_HOME>/plugin-data/hermes-organizer/`, and to paths you name. Drive scans keep working copies of the images in a temporary folder.
 - **One file outside Hermes:** if you use Cloudflare for vision, it can read your account ID (not a secret) from `~/.config/hermes-organizer/cloudflare_account_id`.
-- **What is in those files:** scan reports contain the text read from your images, which can include personal details. They stay on your machine. Your agent, and so your model provider, sees a short excerpt of each.
+- **What is in those files:** a record of which scanned file is where now, so undo can find it. Scan reports contain the text read from your images, which can include personal details. They stay on your machine. Your agent, and so your model provider, sees a short excerpt of each.
 - **Commands:** if a `hatch_gws_cli` command is installed (a development setup), Drive calls use it instead of Hermes's sign-in.
 - **Dependencies:** `pydantic` and `rapidocr-onnxruntime`, which includes its OCR models. Nothing binary ships in this repository.
 
@@ -85,6 +95,6 @@ Two environment variables: `ORGANIZER_DATA_DIR` moves the data folder. `ORGANIZE
 
 ## Limits
 
-- Only Google Drive files can be renamed. Local folders can be scanned and reported on.
+- A scan covers the files directly in a folder, not the folders inside it.
 - Drive scans cover images, not PDFs.
 - Against a remote Hermes, the live socket may be unavailable; the pane then refreshes every 5 seconds.

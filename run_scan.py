@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from hermes_organizer import workspace  # noqa: E402
+from hermes_organizer import local_drive, workspace  # noqa: E402
 from hermes_organizer.indexer import DriveIndexer  # noqa: E402
 from hermes_organizer.ocr import VisionBridge  # noqa: E402
 from hermes_organizer.proposals import write_proposals  # noqa: E402
@@ -103,6 +103,7 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         if only_new or args.only_new else None)
     shared = {"vision": vision, "vision_mode": args.vision, "seen": seen,
               "on_skip": lambda name, why: skipped.append((name, why))}
+    store = None
     if args.drive or args.folder:
         results = scan_drive_sample(DriveIndexer(), args.download_dir, args.limit,
                                     args.audit_log, folder_id=args.folder, **shared)
@@ -112,7 +113,11 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
             source = f"Google Drive (read-only, limit {args.limit})"
     else:
         results = scan_local_folder(args.dir, args.audit_log, **shared)
+        results, store, look_only = local_drive.register(args.dir, results)
         source = f"local folder {args.dir}"
+        if look_only:
+            print(f"Files in {args.dir} can be scanned but not moved: "
+                  f"{look_only}.")
 
     if skipped:
         print(f"WARNING: {len(skipped)} file(s) could not be read and are "
@@ -139,6 +144,7 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         "source": source,
         "action": "propose-only (read-only scan)",
         "vision_mode": args.vision,
+        **({"store": store} if store else {}),
         "vision_used_count": sum(1 for r in results if r.vision_used),
         "files_scanned": len(results),
         "results": [r.model_dump() for r in results],
@@ -148,7 +154,7 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
     if args.proposals:
         proposals_path = (args.proposals if not args.watch
                           else _stamped(args.proposals))
-        write_proposals(results, proposals_path, source=source)
+        write_proposals(results, proposals_path, source=source, store=store)
         print(f"Proposals file: {proposals_path} "
               "(approve by copying it to an approvals file and "
               "flipping approved to true; see run_execute.py --help)")

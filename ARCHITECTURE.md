@@ -22,7 +22,8 @@ How it works today comes first. The original handoff and the notes for each vers
 | `taxonomy.py`, `classifier.py` | Keyword rules, locked 0.60 threshold |
 | `naming.py` | Document date, topic, duplicate suffixes |
 | `proposals.py` | Hashes, approvals, partial batches |
-| `execution.py` | Plan, execute, verify, undo. The only module that writes to Drive |
+| `execution.py` | Plan, execute, verify, undo |
+| `local_drive.py` | The same writes for a folder on this computer |
 | `drive_channel.py` | How a Drive call travels, and what each failure means |
 | `board.py` | Where each file stands, derived from the files on disk |
 | `workspace.py` | The shared data folder, live progress, files already seen |
@@ -44,6 +45,8 @@ How it works today comes first. The original handoff and the notes for each vers
 | 404 | file is gone | file is gone |
 
 **Vision allowance.** When the provider's daily allowance runs out mid-scan, the scan stops calling it and finishes on OCR. Every file that missed its second look is marked `vision_skipped: "daily-limit"`, and the tool result, command line and pane say how many. It does not pause: OCR results are still useful, the 0.60 threshold still holds, and a re-scan after the reset picks up the rest.
+
+**Folders on this computer.** `local_drive.LocalWriter` stands where `DriveWriter` does, so planning, gates, checks and undo are the same code. A proposals file or log records its folder under `store`, and that alone picks the writer; one log never mixes places. A scan gives each file an ID and keeps an index of where it is, because a path stops naming a file once it moves. The contents are compared with the scan before every step. Each rename is written to the index before it happens, so a run that was cut off still finds the file. Moves stay inside the scanned folder, never go through a link, and never land on a taken name. The check for a taken name and the rename are two steps, so another program creating that exact name in between could still be overwritten on Linux and macOS; Windows refuses.
 
 **Repeated scans poll.** Drive's `changes.watch` needs a public HTTPS address and channels that must be renewed. A poll with `only_new` costs one listing. Inside Hermes the bundled Automation Blueprint schedules it; outside, `run_scan.py --watch`. Either way it only proposes.
 

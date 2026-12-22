@@ -53,7 +53,9 @@ from .errors import (  # noqa: F401 - re-exported, callers import them here
     DriveTimeoutError,
     ExecutionDisabled,
     ExecutionError,
+    FileChanged,
     GateRefused,
+    LocalFileError,
     WriteScopeError,
     is_not_found,
 )
@@ -170,6 +172,11 @@ class DriveWriter:
     and dry-run audits can prove zero writes happened.
     """
 
+    # What people call this place, and how a log records it. A folder on
+    # this computer has its own writer (see local_drive.LocalWriter).
+    place = "Drive"
+    store = None
+
     rate_per_sec: float = 1.0
     write_calls: int = 0
     _limiter: RateLimiter = field(default_factory=RateLimiter, init=False)
@@ -180,6 +187,11 @@ class DriveWriter:
     def _run(self, args: list[str]) -> dict:
         self._limiter.wait()
         return drive_channel.call(args)
+
+    @staticmethod
+    def name_key(name: str) -> str:
+        """Two names with one key cannot both be in one folder."""
+        return name
 
     def get_file(self, file_id: str) -> dict:
         """Read-only metadata fetch (id, name, mimeType, parents)."""
@@ -375,8 +387,8 @@ def _latest_per_file(records: list[dict]) -> list[dict]:
 
 
 def _is_local_path(file_id: str) -> bool:
-    """A Drive ID is letters, digits, _ and -. Anything with a path
-    separator came from a local-folder scan."""
+    """An ID is letters, digits, _ and -. Anything with a path separator
+    came from a look-only scan of a folder on this computer."""
     return "/" in file_id or "\\" in file_id
 
 
@@ -388,7 +400,8 @@ def _check_collision(drive: DriveWriter, folder_id: str, name: str,
     (or already belongs to this file itself).
     """
     for child in drive.list_children(folder_id):
-        if child["name"] == name and child["id"] != own_id:
+        if (drive.name_key(child["name"]) == drive.name_key(name)
+                and child["id"] != own_id):
             return child["id"]
     return None
 
@@ -425,7 +438,8 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
     targets_seen: dict[tuple[str, str], str] = {}
     for entry in approved:
         file_id = entry["file_id"]
-        target = (entry["target_folder_path"], entry["proposed_filename"])
+        target = (entry["target_folder_path"],
+                  drive.name_key(entry["proposed_filename"]))
         if target in targets_seen:
             # Caught here, before any write. Left to execute(), the
             # second file would stop the run after the first had moved.
@@ -437,19 +451,31 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             )
             continue
         targets_seen[target] = entry["original_name"]
+        if _is_local_path(file_id):
+            result["refused"].append(
+                f"{entry['original_name']!r}: this came from a folder scan "
+                "that can only be looked at. Scan the folder again to be "
+                "able to move it"
+            )
+            continue
         try:
             current = drive.get_file(file_id)
+        except FileChanged:
+            result["refused"].append(
+                f"{entry['original_name']!r}: its contents changed since it "
+                "was scanned. Scan again and approve what it is now"
+            )
+            continue
         except (DriveCliError, ExecutionError) as exc:
             if not is_not_found(exc):
                 # Sign-in or network trouble: the same for every file.
-                result["refused"].append(f"Drive could not be read: {exc}")
+                result["refused"].append(
+                    f"{drive.place[0].upper()}{drive.place[1:]} could not "
+                    f"be read: {exc}")
                 break
             result["refused"].append(
-                f"{entry['original_name']!r}: this came from a local-folder "
-                "scan, and only Google Drive files can be renamed"
-                if _is_local_path(file_id) else
                 f"{entry['original_name']!r}: file {file_id} not found "
-                "on Drive — re-run the scan"
+                f"on {drive.place} — re-run the scan"
             )
             continue
         current_parents = list(current.get("parents", []))
@@ -488,8 +514,8 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
                 or current.get("name") != entry["original_name"]):
             # The yes was for a file with this name in this folder.
             result["refused"].append(
-                f"{entry['original_name']!r}: it was moved or renamed in "
-                "Drive since it was scanned — scan again and approve what "
+                f"{entry['original_name']!r}: it was moved or renamed on "
+                f"{drive.place} since it was scanned — scan again and approve what "
                 "it is now"
             )
             continue
@@ -552,6 +578,7 @@ def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             "Execution refused:\n- " + "\n- ".join(planned["refused"])
         )
     _require_covered(token, planned["steps"], "Execution")
+    _require_own_log(log_path, drive)
     report: dict = {
         "executed": [],
         "skipped": planned["skipped"],
@@ -564,7 +591,8 @@ def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
                    report, on_progress)
     except (ExecutionError, DriveCliError) as exc:
         error = exc if isinstance(exc, ExecutionError) else ExecutionError(
-            f"Drive failed mid-run: {exc}. Run stopped; "
+            f"{drive.place[0].upper()}{drive.place[1:]} failed mid-run: "
+            f"{exc}. Run stopped; "
             f"{len(report['executed'])} file(s) already executed are in "
             "the log."
         )
@@ -581,6 +609,19 @@ def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             "timestamp": _now(),
         })
     return report
+
+
+def _require_own_log(log_path: str, drive: DriveWriter) -> None:
+    """One log holds the changes of one place. An undo reads the log to
+    know where to work, so two places in one log could not be undone."""
+    if not os.path.exists(log_path):
+        return
+    if any(r.get("store") != drive.store
+           for r in load_log(log_path) if "file_id" in r):
+        raise GateRefused(
+            "Execution refused: this log holds changes made somewhere else. "
+            "Use another log file. Nothing was changed."
+        )
 
 
 def _now() -> str:
@@ -621,7 +662,7 @@ def _run_step(step: dict, drive: DriveWriter, root_folder_id: str,
             or set(current.get("parents", []))
             != set(step["original_parent_ids"])):
         raise GateRefused(
-            f"{step['original_name']!r}: Drive state changed since "
+            f"{step['original_name']!r}: {drive.place} changed since "
             "the plan was built — re-run the scan and re-approve. "
             f"({already_done} file(s) already executed; "
             "see the execution log.)"
@@ -662,6 +703,7 @@ def _run_step(step: dict, drive: DriveWriter, root_folder_id: str,
         "new_parent_ids": [target_id],
         "proposal_hash": step["proposal_hash"],
         "timestamp": _now(),
+        **({"store": drive.store} if drive.store else {}),
     }
 
 
@@ -710,7 +752,7 @@ def verify_records(records: list[dict], drive: DriveWriter) -> list[dict]:
                 "actual_name": None,
                 "expected_parents": sorted(record["new_parent_ids"]),
                 "actual_parents": [],
-                "error": ("file not found on Drive" if is_not_found(exc)
+                "error": (f"file not found on {drive.place}" if is_not_found(exc)
                           else f"could not be read: {exc}"),
             })
             continue
@@ -810,7 +852,7 @@ def rollback(log_path: str, drive: DriveWriter, *,
                 report["missing"].append({
                     "file_id": file_id,
                     "original_name": record["original_name"],
-                    "reason": "file not found on Drive — cannot restore",
+                    "reason": f"file not found on {drive.place} — cannot restore",
                 })
             else:
                 failed(f"could not be read: {exc}")
@@ -820,11 +862,17 @@ def rollback(log_path: str, drive: DriveWriter, *,
         current_parents = list(current.get("parents", []))
         if (current.get("name") != name
                 or set(current_parents) != set(parents)):
-            if not _update_and_confirm(
-                drive, file_id, current_name=current.get("name"),
-                current_parents=current_parents,
-                name=name, parents=parents,
-            ):
+            try:
+                done = _update_and_confirm(
+                    drive, file_id, current_name=current.get("name"),
+                    current_parents=current_parents,
+                    name=name, parents=parents,
+                )
+            except LocalFileError as exc:
+                # One file in the way says nothing about the others.
+                failed(str(exc))
+                continue
+            if not done:
                 failed("the restore timed out and did not land - check "
                        "this file by hand")
                 continue

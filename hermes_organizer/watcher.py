@@ -202,6 +202,8 @@ def scan_local_folder(
     on_progress=None,
     seen=None,
     on_skip=None,
+    limit: int | None = None,
+    on_left_out=None,
 ) -> list[OrganizerResult]:
     """One-shot scan of a local folder. Returns validated results.
 
@@ -215,9 +217,19 @@ def scan_local_folder(
     it is missing from the results, so the caller must say so.
     ``seen`` (a workspace.SeenFiles) limits the scan to files it has not
     covered; the caller saves it once the results are safely written.
+    ``limit`` takes the newest files only; ``on_left_out(count)`` says how
+    many that left for another scan.
     """
+    files = list_local_images(folder)
+    if seen is not None:
+        files = [f for f in files if seen.is_new(f)]
+    if limit is not None and len(files) > limit:
+        if on_left_out is not None:
+            on_left_out(len(files) - limit)
+        files = sorted(files, key=lambda f: f.modified_time or "",
+                       reverse=True)[:limit]
     return _scan(
-        list_local_images(folder), lambda f: f.file_id,
+        files, lambda f: f.file_id,
         _local_target_names(folder), audit_log=audit_log, vision=vision,
         vision_mode=vision_mode, on_progress=on_progress, seen=seen,
         on_skip=on_skip,

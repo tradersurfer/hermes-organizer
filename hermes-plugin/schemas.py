@@ -25,7 +25,7 @@ ORGANIZER_SCAN = {
             "folder": {"type": "string", "description": "Local folder path to scan."},
             "drive_folder_id": {"type": "string", "description": "Drive folder ID to scan (read-only list + download working copies)."},
             "download_dir": {"type": "string", "description": "Where Drive working copies go (Drive scans only). Defaults to a temp dir."},
-            "limit": {"type": "integer", "description": "Max Drive files (default 10)."},
+            "limit": {"type": "integer", "description": "Max files. Drive: default 10. A folder on this computer: all, or the newest this many."},
             "vision": {"type": "string", "description": "'off' (OCR only), 'auto' (review/thin-text files only, default), or 'always'."},
             "vision_provider": {"type": "string", "description": "'cloudflare' (default) or 'gemini'."},
             "only_new": {"type": "boolean", "description": "True = skip files an earlier only_new scan already covered and that have not changed. For repeated or scheduled scans."},
@@ -85,7 +85,9 @@ ORGANIZER_EXECUTE = {
     "name": "organizer_execute",
     "description": (
         "Dry-run the approved plan by default: shows exactly what "
-        "would be renamed and moved, with zero Drive writes. Pass "
+        "would be renamed and moved, with zero writes. Works on Google "
+        "Drive or on the scanned folder on this computer, whichever the "
+        "proposals came from. Pass "
         "execute: true ONLY after the user approved the exact plan — "
         "the run refuses unless every actionable proposal is approved "
         "with a matching proposal_hash and its target name is free in "
@@ -97,7 +99,7 @@ ORGANIZER_EXECUTE = {
         "properties": {
             "proposals_path": {"type": "string", "description": "Proposals file path."},
             "approvals_path": {"type": "string", "description": "Approvals file path."},
-            "log_path": {"type": "string", "description": "Execution log path (default execution-log.jsonl in the Organizer data folder)."},
+            "log_path": {"type": "string", "description": "Execution log path (default: the log for this place in the Organizer data folder)."},
             "execute": {"type": "boolean", "description": "False (default) = dry-run only. True = perform the renames + moves for real, after the user's approval."},
             "root_folder_id": {"type": "string", "description": "Drive folder ID the target paths resolve from (default 'root')."},
         },
@@ -108,7 +110,7 @@ ORGANIZER_EXECUTE = {
 ORGANIZER_VERIFY = {
     "name": "organizer_verify",
     "description": (
-        "Re-fetch every file in an execution log from Drive and "
+        "Look again at every file in an execution log and "
         "confirm its name and parents match what was executed. "
         "Read-only. Success is verified, never assumed."
     ),
@@ -127,7 +129,7 @@ ORGANIZER_ROLLBACK = {
         "Restore original names and parents from an execution log. "
         "Dry-run by default (shows what would be restored, zero "
         "writes). Pass execute: true to perform the restores. Never "
-        "deletes anything; a file missing from Drive is reported and "
+        "deletes anything; a missing file is reported and "
         "skipped."
     ),
     "parameters": {

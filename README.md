@@ -2,7 +2,7 @@
 
 ![Hermes Organizer, a community plugin for Hermes Agent](docs/images/cover.png)
 
-Finds the unnamed images piling up in your Google Drive (`IMG_0042.jpg`, `attachment (9).jpg`, `Screenshot_2026-…`), works out what each one is, and proposes a clean name and folder. You approve the ones you want. It renames and moves exactly those, checks the result in Drive, and can put everything back.
+Finds the unnamed images piling up in your Downloads folder or Google Drive (`IMG_0042.jpg`, `attachment (9).jpg`, `Screenshot_2026-…`), works out what each one is, and proposes a clean name and folder. You approve the ones you want. It renames and moves exactly those, checks the result, and can put everything back.
 
 It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with a live Desktop pane, as an MCP server, or from the command line.
 
@@ -13,7 +13,7 @@ It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with 
 - **Move anything you did not approve.** Approval is per file. There is no approve-all.
 - **Delete anything.** There is no delete call in the code, on any path.
 - **Guess.** Below 60% confidence a file gets no proposed name and goes to your review list.
-- **Lose track.** Every change is logged before the next one starts, then checked against Drive. Undo works from that log.
+- **Lose track.** Every change is logged before the next one starts, then checked against the real files. Undo works from that log.
 
 ## How a file moves
 
@@ -47,7 +47,7 @@ Then turn on the pane: Hermes Desktop → **Capabilities → Plugins → Hermes 
 claude mcp add hermes-organizer -- python /path/to/hermes-organizer/run_mcp.py
 ```
 
-The same seven tools and the same gates. The two that can change Drive are marked, so the host can ask you first. Drive access needs the local `hatch_gws_cli` command here: Hermes's Google sign-in only works inside Hermes.
+The same seven tools and the same gates. The two that can change files are marked, so the host can ask you first. Folders on your computer work right away. Drive access needs the local `hatch_gws_cli` command here: Hermes's Google sign-in only works inside Hermes.
 
 ## Use it from the command line
 
@@ -57,7 +57,7 @@ Python 3.11 or 3.12 with pip; on 3.13+ use `uv pip` (the OCR package's metadata 
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # Scan a local folder, or a Drive folder by ID. Read-only.
-.venv/bin/python run_scan.py --dir ~/Pictures/unsorted --html report.html
+.venv/bin/python run_scan.py --dir ~/Downloads --proposals proposals.json
 .venv/bin/python run_scan.py --folder <drive-folder-id> --limit 50 --proposals proposals.json
 
 # Keep looking for new files every hour. Still read-only.
@@ -73,6 +73,8 @@ cp proposals.json approvals.json
 .venv/bin/python run_execute.py --rollback execution-log.jsonl --execute
 ```
 
+For a folder on your computer the log is `execution-log-local-<id>.jsonl`; the run prints its name.
+
 Every proposal in a proposals file must be approved for it to run. To run part of a scan by hand, remove the entries you do not want from both files; the pane and the tools do this for you.
 
 ## What it recognizes
@@ -85,7 +87,8 @@ Every proposal in a proposals file must be approved for it to run. To run part o
 
 ## Limits
 
-- **Only Google Drive files can be renamed.** A local folder can be scanned and reported on, not reorganized.
+- On your computer, files move only inside the folder that was scanned, and only those directly in it: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
+- Undo leaves the folders it made, empty. It will not put back a file you edited after it moved.
 - Drive scans cover images. PDFs are read in local scans, and need `pdf2image` and poppler.
 - OCR and the category keywords are English.
 - Scheduled scans poll. Drive's push notifications need a public web address, which a laptop does not have.
@@ -96,7 +99,7 @@ Every proposal in a proposals file must be approved for it to run. To run part o
 hermes_organizer/        the core: scan, classify, name, approve, execute, undo
 hermes-plugin/           the Hermes plugin: tools, skills, Desktop pane, demo
   hermes_organizer/      generated copy of the core, so an install is complete
-run_scan.py              command line: scan and propose (never writes to Drive)
+run_scan.py              command line: scan and propose (never changes a file)
 run_execute.py           command line: preview, execute, verify, undo
 run_mcp.py               MCP server
 scripts/build_plugin_core.py   refreshes the generated files

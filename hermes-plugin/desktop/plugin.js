@@ -5,7 +5,7 @@
 // (JSX syntax would not parse).
 //
 // The pane is a VIEW over the files the agent tools write. It never
-// touches Drive: approve, rename and undo all go through the backend
+// touches a file itself: approve, rename and undo all go through the backend
 // (dashboard/plugin_api.py) and the same gates the command line uses.
 // Nothing is renamed until the user has approved exact files, seen the
 // exact plan, and confirmed it.
@@ -33,7 +33,7 @@ const CARD = 'var(--ui-bg-quaternary)'
 const GROUPS = [
   { key: 'waiting', title: 'Waiting for your OK', statuses: ['proposed', 'restored'] },
   { key: 'approved', title: 'Approved, not moved yet', statuses: ['approved'] },
-  { key: 'attention', title: 'Needs a look in Drive', statuses: ['mismatch'] },
+  { key: 'attention', title: 'Not where it should be', statuses: ['mismatch'] },
   { key: 'review', title: 'Could not name these', statuses: ['review'] },
   { key: 'done', title: 'Done', statuses: ['verified', 'moved'] },
 ]
@@ -42,13 +42,23 @@ const STATUS_BADGE = {
   proposed: null,
   approved: { variant: 'default', text: 'Approved' },
   moved: { variant: 'muted', text: 'Moved, not checked' },
-  verified: { variant: 'success', text: 'Checked in Drive' },
-  mismatch: { variant: 'destructive', text: 'Drive does not match' },
+  verified: { variant: 'success', text: 'Checked' },
+  mismatch: { variant: 'destructive', text: 'Moved or renamed since' },
   restored: { variant: 'warn', text: 'Undone' },
   review: null,
 }
 
 // ---------------------------------------------------------------- helpers
+
+// Files are on Google Drive or on the computer Hermes runs on.
+function placeName(place) {
+  return place === 'computer' ? 'your folder' : 'Drive'
+}
+
+function wrongLine(v) {
+  return v.expected_name + ': ' + (v.actual_name ? 'now called ' + v.actual_name : v.error || 'no such file')
+}
+
 
 function plural(n, word) {
   return n + ' ' + word + (n === 1 ? '' : 's')
@@ -247,6 +257,7 @@ function PlanCard(props) {
   return jsxs(Box, {
     children: [
       jsx(Text, { strong: true, children: 'Preview: ' + plural(steps.length, 'file') + ' will be renamed and moved' }),
+      plan.place === 'computer' ? jsx(Text, { size: 11, style: { overflowWrap: 'anywhere' }, children: 'Real files, inside ' + plan.folder }) : null,
       ...steps.map((s) => jsxs('div', {
         children: [
           jsx(Text, { dim: true, size: 11, children: s.original_name }),
@@ -258,7 +269,7 @@ function PlanCard(props) {
       jsxs(Buttons, {
         children: [
           props.confirming
-            ? jsx(Button, { size: 'sm', loading: busy, onClick: props.onConfirm, children: 'Yes, change ' + plural(steps.length, 'file') + ' in Drive' })
+            ? jsx(Button, { size: 'sm', loading: busy, onClick: props.onConfirm, children: 'Yes, change ' + plural(steps.length, 'file') + ' in ' + placeName(plan.place) })
             : jsx(Button, { size: 'sm', disabled: busy, onClick: props.onAsk, children: 'Rename and move ' + plural(steps.length, 'file') }),
           jsx(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: props.onCancel, children: 'Not now' }),
         ],
@@ -386,14 +397,14 @@ function OrganizerPane(props) {
     const changed = (out.executed || []).length
     const wrong = (out.verification || []).filter((v) => !v.ok)
     if (out.status === 'success') {
-      setNotice({ text: plural(changed, 'file') + ' renamed, moved and checked in Drive.' })
+      setNotice({ text: plural(changed, 'file') + ' renamed, moved and checked in ' + placeName(out.place) + '.' })
       host.notify({ kind: 'info', message: 'Organizer: ' + plural(changed, 'file') + ' organized.' })
       return
     }
     setNotice({
       bad: true,
       text: changed ? plural(changed, 'file') + ' changed before it stopped. ' + (out.error || '') : 'Nothing was changed. ' + (out.error || ''),
-      lines: wrong.map((v) => v.expected_name + ': Drive shows ' + (v.actual_name || v.error || 'no such file')),
+      lines: wrong.map(wrongLine),
     })
     host.notify({ kind: 'error', message: 'Organizer: the run did not finish cleanly.' })
   })
@@ -404,8 +415,8 @@ function OrganizerPane(props) {
     const wrong = (out.verification || []).filter((v) => !v.ok)
     setNotice({
       bad: wrong.length > 0,
-      text: out.verified_ok + ' of ' + out.total + ' match Drive right now.',
-      lines: wrong.map((v) => v.expected_name + ': Drive shows ' + (v.actual_name || v.error || 'no such file')),
+      text: out.verified_ok + ' of ' + out.total + ' match ' + placeName(out.place) + ' right now.',
+      lines: wrong.map(wrongLine),
     })
   })
 
@@ -429,10 +440,17 @@ function OrganizerPane(props) {
     })
   })
 
+  const scanDownloads = () => act('scan', async () => {
+    const out = await post('/scan', { where: 'downloads' }, 60000)
+    if (out.status !== 'success') throw new Error(out.error || 'The scan could not start.')
+    setPinned(null)
+    setRun(null)
+  })
+
   const switchDemo = (on) => act('demo', async () => {
     const out = await post('/demo', { on }, 120000)
     if (out.status !== 'success') throw new Error(out.error || 'The demo could not be switched.')
-    // Nothing picked or previewed on one Drive may carry over to the other.
+    // Nothing picked or previewed in one place may carry over to the other.
     setChecked({})
     setPinned(null)
     setRun(null)
@@ -568,14 +586,24 @@ function OrganizerPane(props) {
 
     file && rows.length ? groups : scanning ? null : jsx(EmptyState, {
       title: file ? 'That scan found no files' : 'Nothing scanned yet',
-      description: 'Ask Hermes: “Scan my Drive folder and propose names.” Suggestions show up here for your OK.',
+      description: 'Scan Downloads below, or ask Hermes: “Scan this folder and propose names.” Google Drive folders work too. Suggestions show up here for your OK.',
     }, 'empty'),
+
+    board.channel !== 'demo' && !scanning && !run ? jsxs(Box, {
+      children: [
+        jsx(Text, { children: 'Reads the 50 newest images and PDFs in Downloads, on the computer Hermes runs on. Nothing leaves it, and nothing moves until you say so.' }),
+        jsx(Buttons, { children: jsx(Button, {
+          size: 'sm', variant: file ? 'outline' : undefined, disabled: working, loading: busy === 'scan',
+          onClick: scanDownloads, children: 'Scan my Downloads folder',
+        }) }),
+      ],
+    }, 'scan') : null,
 
     !file && !scanning && board.channel !== 'demo' ? jsxs(Box, {
       children: [
         jsx(Text, { children: 'New here? Practice on 10 made-up images. No Google account, and your own files are not touched.' }),
         jsx(Buttons, { children: jsx(Button, {
-          size: 'sm', disabled: working, loading: busy === 'demo',
+          size: 'sm', variant: 'outline', disabled: working, loading: busy === 'demo',
           onClick: () => switchDemo(true), children: 'Try the demo',
         }) }),
       ],
@@ -590,7 +618,7 @@ function OrganizerPane(props) {
 
     board.undoable && !undo ? jsxs(Buttons, {
       children: [
-        jsx(Button, { size: 'sm', variant: 'outline', disabled: working, loading: busy === 'verify', onClick: verify, children: 'Check against Drive' }),
+        jsx(Button, { size: 'sm', variant: 'outline', disabled: working, loading: busy === 'verify', onClick: verify, children: board.place === 'computer' ? 'Check the files' : 'Check against Drive' }),
         jsx(Button, { size: 'sm', variant: 'outline', disabled: working, loading: busy === 'undo', onClick: previewUndo, children: 'Undo…' }),
       ],
     }, 'after') : null,

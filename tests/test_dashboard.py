@@ -30,7 +30,7 @@ PANE_PATH = os.path.join(PLUGIN_DIR, "desktop", "plugin.js")
 MOCK_DIR = os.path.join(REPO_ROOT, "mock_samples")
 
 from test_execution import FakeDrive  # noqa: E402
-from test_plugin import _call, _fake_drive, _mock_dir  # noqa: E402
+from test_plugin import _call, _fake_drive, _mock_dir, on_drive  # noqa: E402
 from hermes_organizer import execution as execution_mod  # noqa: E402
 from hermes_organizer.execution import DriveWriter  # noqa: E402
 
@@ -116,6 +116,7 @@ def _seed_proposals(api, tmp_path):
         "proposals_path": str(tmp_path / "demo-proposals.json"),
     })
     assert proposed["status"] == "success"
+    on_drive(tmp_path / "demo-proposals.json")
     with open(tmp_path / "demo-proposals.json", encoding="utf-8") as fh:
         doc = json.load(fh)
     actionable = [e["file_id"] for e in doc["proposals"]

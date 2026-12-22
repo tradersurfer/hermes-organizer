@@ -2,14 +2,16 @@
 """CLI: execute approved Hermes Organizer proposals (v0.7.0).
 
 Default is DRY-RUN: prints exactly what would happen (rename X -> Y,
-move A -> B, folders that would be created) with zero Drive write
-calls. Pass --execute to perform it.
+move A -> B, folders that would be created) with zero
+writes. Pass --execute to perform it.
 
 Usage:
   # 1. Scan (read-only) and emit a proposals file:
   python run_scan.py --drive --folder <folder_id> --limit 20 \\
       --report sample_reports/scan.json \\
       --proposals sample_reports/proposals.json
+
+  #    or a folder on this computer: python run_scan.py --dir <folder> ...
 
   # 2. Approve: copy proposals to approvals and flip approved to true
   #    on the entries you accept. Do not edit filenames or folders —
@@ -43,8 +45,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from hermes_organizer import execution  # noqa: E402
-from hermes_organizer.execution import DriveWriter  # noqa: E402
+from hermes_organizer import execution, local_drive, workspace  # noqa: E402
 from hermes_organizer.proposals import load_approvals, load_proposals  # noqa: E402
 
 
@@ -66,7 +67,7 @@ def _print_plan(planned: dict) -> None:
         print("  (nothing to do — every file is skipped)")
 
 
-def _print_verification(verification: list[dict]) -> int:
+def _print_verification(verification: list[dict], place: str) -> int:
     bad = 0
     for entry in verification:
         status = "ok" if entry["ok"] else "MISMATCH"
@@ -74,7 +75,7 @@ def _print_verification(verification: list[dict]) -> int:
             bad += 1
         print(
             f"  [{status}] {entry['expected_name']!r}: "
-            f"Drive now shows {entry['actual_name']!r} in "
+            f"{place} now shows {entry['actual_name']!r} in "
             f"{entry['actual_parents']}"
         )
     return bad
@@ -95,31 +96,34 @@ def main() -> int:
     ap.add_argument("--rollback", default=None,
                     help="Execution log (JSONL) to restore from")
     ap.add_argument("--verify", default=None,
-                    help="Execution log (JSONL) to verify against live Drive")
-    ap.add_argument("--log", default="execution-log.jsonl",
-                    help="Execution log path (default execution-log.jsonl)")
+                    help="Execution log (JSONL) to check against the files now")
+    ap.add_argument("--log", default=None,
+                    help="Execution log path (default execution-log.jsonl, "
+                    "or one per folder for files on this computer)")
     ap.add_argument("--root", default="root",
                     help="Drive folder ID the target paths resolve from "
                     "(default: root = My Drive)")
     args = ap.parse_args()
 
-    drive = DriveWriter()
-
     if args.verify:
         try:
+            drive = local_drive.writer_for(local_drive.store_of_log(
+                execution.load_log(args.verify)))
             verification = execution.verify_log(args.verify, drive)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, execution.ExecutionError) as exc:
             print(f"ERROR: cannot verify {args.verify}: {exc}", file=sys.stderr)
             return 2
         print(f"Verification of {args.verify}:")
-        bad = _print_verification(verification)
+        bad = _print_verification(verification, drive.place)
         print(f"{len(verification) - bad}/{len(verification)} verified ok.")
         return 1 if bad else 0
 
     if args.rollback:
         try:
+            records = execution.load_log(args.rollback)
+            drive = local_drive.writer_for(local_drive.store_of_log(records))
             token = (execution.mint_write_token(execution.hashes_of(
-                execution.active_records(execution.load_log(args.rollback))))
+                execution.active_records(records)))
                 if args.execute else None)
             report = execution.rollback(
                 args.rollback, drive, execute=args.execute,
@@ -147,9 +151,13 @@ def main() -> int:
             )
         for item in report["missing"]:
             print(f"  missing: {item['file_id']} ({item['reason']})")
+        for item in report["failed"]:
+            print(f"  not restored: {item['original_name']!r} "
+                  f"({item['reason']})")
         print(f"Rollback complete: {len(report['restored'])} restored, "
-              f"{len(report['missing'])} missing.")
-        return 0
+              f"{len(report['missing'])} missing, "
+              f"{len(report['failed'])} not restored.")
+        return 1 if report["failed"] else 0
 
     if not args.proposals or not args.approvals:
         ap.error("--proposals and --approvals are required "
@@ -157,10 +165,14 @@ def main() -> int:
     try:
         proposals_doc = load_proposals(args.proposals)
         approvals_doc = load_approvals(args.approvals)
-    except (OSError, ValueError) as exc:
+        drive = local_drive.writer_for(proposals_doc.get("store"))
+    except (OSError, ValueError, execution.ExecutionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
+    log_path = args.log or (
+        local_drive.log_name(drive.store["root"]) if drive.store
+        else workspace.DEFAULT_LOG)
     if args.execute:
         # The runtime gate: only --execute on the command line mints
         # the per-call write token rollback()/execute() require.
@@ -169,7 +181,7 @@ def main() -> int:
             if e["approved"] and e.get("proposal_hash")))
         try:
             report = execution.execute(
-                proposals_doc, approvals_doc, drive, args.log,
+                proposals_doc, approvals_doc, drive, log_path,
                 execute=True, write_token=token,
                 root_folder_id=args.root,
             )
@@ -186,9 +198,9 @@ def main() -> int:
         for item in report["skipped"]:
             print(f"  skip: {item['original_name']!r} ({item['reason']})")
         print(f"\nExecuted {len(report['executed'])} file(s). "
-              f"Log: {args.log}")
-        print("Verification (re-fetched from Drive):")
-        bad = _print_verification(report["verification"])
+              f"Log: {log_path}")
+        print(f"Verification (read again from {drive.place}):")
+        bad = _print_verification(report["verification"], drive.place)
         if bad:
             print(f"WARNING: {bad} file(s) did not verify — see above. "
                   "The log still records what was attempted; use "

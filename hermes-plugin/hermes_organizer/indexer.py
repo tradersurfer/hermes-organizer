@@ -225,11 +225,13 @@ _LOCAL_MIME = {
 
 
 def list_local_images(folder: str) -> list[DriveFile]:
-    """Images and PDFs directly inside a local folder."""
+    """Images and PDFs directly inside a local folder. Links and hidden
+    files are left out: a link's file lives somewhere else."""
     out: list[DriveFile] = []
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
-        if not os.path.isfile(path):
+        if (name.startswith(".") or os.path.islink(path)
+                or not os.path.isfile(path)):
             continue
         if os.path.splitext(name)[1].lower() not in _LOCAL_MIME:
             continue

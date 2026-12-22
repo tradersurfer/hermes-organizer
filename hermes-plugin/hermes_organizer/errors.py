@@ -22,6 +22,11 @@ class GateRefused(ExecutionError):
 ExecutionDisabled = GateRefused
 
 
+class LocalFileError(ExecutionError):
+    """One file on this computer could not be moved. Nothing happened to
+    it, and the others are not affected."""
+
+
 class WriteScopeError(ExecutionError):
     """Drive refused the write (HTTP 403): the connected Drive token
     has no write scope. Reconnect Google Drive with write access."""
@@ -44,6 +49,10 @@ class DriveCliError(RuntimeError):
 
 class DriveAuthError(DriveCliError):
     """Drive is not connected, or its sign-in expired."""
+
+
+class FileChanged(DriveCliError):
+    """The file is still there, but it is not what was scanned."""
 
 
 def is_not_found(exc: Exception) -> bool:

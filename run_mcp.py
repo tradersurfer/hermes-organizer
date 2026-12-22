@@ -8,7 +8,7 @@ per-item approval, matching hashes, dry-run by default.
 
     claude mcp add hermes-organizer -- python /path/to/run_mcp.py
 
-The tools that can change Drive are marked as such, so a host that asks
+The tools that can change files are marked as such, so a host that asks
 before running a tool can ask before those.
 """
 from __future__ import annotations
@@ -29,7 +29,8 @@ _CHANGES_DRIVE = {"organizer_execute", "organizer_rollback"}
 _READ_ONLY = {"organizer_verify"}
 
 INSTRUCTIONS = (
-    "Organizes unnamed images in Google Drive. Order: organizer_scan, show "
+    "Organizes unnamed images in Google Drive or in a folder on this "
+    "computer. Order: organizer_scan, show "
     "the user every old name, new name and folder, organizer_approve with "
     "only the file IDs they approved, organizer_execute as a dry-run, then "
     "organizer_execute with execute: true after they confirm that exact "

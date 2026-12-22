@@ -55,11 +55,15 @@ def proposal_hash(file_id: str, proposed_filename: str | None,
     if source_folder_ids is not None:
         parts += [original_name or "", *sorted(source_folder_ids)]
     material = "\0".join(parts)
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return hashlib.sha256(material.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def build_proposals(results, source: str = "") -> dict:
-    """One entry per scan result, approvals defaulting to false."""
+def build_proposals(results, source: str = "", store: dict | None = None
+                    ) -> dict:
+    """One entry per scan result, approvals defaulting to false.
+
+    ``store`` names the folder on this computer the files are in; without
+    it they are on Google Drive."""
     entries = []
     for r in results:
         proposed = r.proposed_filename
@@ -81,13 +85,15 @@ def build_proposals(results, source: str = "") -> dict:
         "version": PROPOSALS_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": source,
+        **({"store": store} if store else {}),
         "proposals": entries,
     }
 
 
-def write_proposals(results, path: str, source: str = "") -> dict:
+def write_proposals(results, path: str, source: str = "",
+                    store: dict | None = None) -> dict:
     """Write the proposals file for a scan. Returns the document."""
-    doc = build_proposals(results, source=source)
+    doc = build_proposals(results, source=source, store=store)
     write_json(path, doc)
     return doc
 

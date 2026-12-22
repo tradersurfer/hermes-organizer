@@ -4,6 +4,7 @@
 
 ### New
 
+- **Files on your own computer can be renamed and moved**, not just scanned. Same steps as Google Drive: approve, preview, confirm, check, undo. Click **Scan my Downloads folder** in the pane, or give Hermes any other folder. Files stay inside the folder you scanned, a taken name is never overwritten, and a file that changed after the scan is left alone. No Google account needed.
 - **Try the demo** from the pane, with one click. Before, it took a terminal command, two lines in `.env` and a restart. Demo files and real ones are kept in separate folders, and a demo approval cannot run on a real Drive.
 - **An approval covers the whole operation**, including the file's name and folder right now. If the file is moved or renamed in Drive after your yes, that yes no longer counts.
 - **A write token names the changes it is good for.** A run or undo holding anything else is refused before its first write.
@@ -14,6 +15,7 @@ The last three come from BrandonDucar's review of NousResearch/hermes-agent#1744
 ### Fixed
 
 - The install line in the README failed in Hermes Desktop's installer, which reads `owner/repo/folder`, not `owner/repo#folder`. The new one works in both.
+- The command-line undo did not say when a file could not be put back.
 - The demo no longer waits a second between calls to its pretend Drive.
 - Demo images use Arial on Windows and macOS, which on-device OCR reads better than the fallback font.
 - The README names the one file read outside Hermes, and describes Google's `drive.file` permission correctly.
