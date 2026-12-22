@@ -32,7 +32,7 @@ function draw(s){
    const t=f.status==='restored'?'Put back':LABEL[f.status];if(t)b.append(el('div','tag',t));r.append(b);list.append(r)}}
  button()}
 function say(t,bad){$('say').textContent=t;$('say').className=bad?'err':''}
-async function load(){try{const r=await fetch(base+'/state'),s=await r.json();if(!r.ok){$('head').textContent='This page is not available';$('sub').textContent=s.error;return}if($('say').className)say('');draw(s)}catch{say('Cannot reach the server. Trying again.',true)}}
+async function load(){try{const r=await fetch(base+'/state'),s=await r.json();if(!r.ok){$('head').textContent='This page is not available';$('sub').textContent=s.error;return}if($('say').textContent.startsWith('Cannot reach'))say('');draw(s)}catch{say('Cannot reach the server. Trying again.',true)}}
 $('go').onclick=async()=>{busy=true;button();say('');try{const r=await fetch(base+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[...ticked.values()]})}),s=await r.json();if(!r.ok)say(s.error,true);else{const n=ticked.size;ticked.clear();draw(s);say(many(n,'file')+' approved. Nothing has moved yet. Go back to your chat and say: apply the changes.')}}catch{say('That did not go through. Try again.',true)}busy=false;button()}
 load();setInterval(()=>{if(!busy&&!document.hidden)load()},4000)
 </script></html>
