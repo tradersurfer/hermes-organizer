@@ -30,7 +30,7 @@ scan  →  propose  →  you approve  →  preview  →  you confirm  →  renam
 ## Install as a Hermes plugin
 
 ```bash
-hermes plugins install tradersurfer/hermes-organizer#hermes-plugin
+hermes plugins install tradersurfer/hermes-organizer/hermes-plugin
 hermes plugins enable hermes-organizer
 hermes gateway restart
 ```

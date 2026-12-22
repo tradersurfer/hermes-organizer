@@ -20,11 +20,13 @@ def _font(size: int = 28):
     for path in (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
     ):
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
     try:
-        # Windows and macOS have no DejaVu; the bundled font scales.
+        # The bundled font scales, but OCR drops some of its spaces.
         return ImageFont.load_default(size=size)
     except TypeError:  # Pillow < 10.1: fixed size, too small to OCR well
         return ImageFont.load_default()

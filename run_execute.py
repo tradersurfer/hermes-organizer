@@ -117,8 +117,10 @@ def main() -> int:
         return 1 if bad else 0
 
     if args.rollback:
-        token = execution.mint_write_token() if args.execute else None
         try:
+            token = (execution.mint_write_token(execution.hashes_of(
+                execution.active_records(execution.load_log(args.rollback))))
+                if args.execute else None)
             report = execution.rollback(
                 args.rollback, drive, execute=args.execute,
                 write_token=token,
@@ -162,7 +164,9 @@ def main() -> int:
     if args.execute:
         # The runtime gate: only --execute on the command line mints
         # the per-call write token rollback()/execute() require.
-        token = execution.mint_write_token()
+        token = execution.mint_write_token(execution.hashes_of(
+            e for e in approvals_doc["proposals"]
+            if e["approved"] and e.get("proposal_hash")))
         try:
             report = execution.execute(
                 proposals_doc, approvals_doc, drive, args.log,

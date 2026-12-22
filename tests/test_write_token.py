@@ -33,6 +33,7 @@ from test_execution import (  # noqa: E402
     _drive,
     _entry,
     _proposals_doc,
+    token_for,
 )
 from hermes_organizer import execution as execution_mod  # noqa: E402
 from hermes_organizer.execution import (  # noqa: E402
@@ -43,17 +44,13 @@ from hermes_organizer.execution import (  # noqa: E402
 )
 
 
-def _token():
-    return mint_write_token()
-
-
 def test_execute_without_token_refused_even_when_one_exists(monkeypatch,
                                                            tmp_path):
     """A valid token sitting unpassed authorizes nothing."""
     fake = _drive(monkeypatch)
-    existing = _token()  # minted but never passed to any call
-    assert not existing.spent
     doc = _proposals_doc([_entry()])
+    existing = token_for(doc)  # minted but never passed to any call
+    assert not existing.spent
     with pytest.raises(GateRefused, match="write token"):
         execution_mod.execute(doc, _approve(doc), DriveWriter(),
                               str(tmp_path / "log.jsonl"), execute=True)
@@ -68,9 +65,9 @@ def test_execute_without_token_refused_even_when_one_exists(monkeypatch,
 
 def test_token_is_single_use(monkeypatch, tmp_path):
     fake = _drive(monkeypatch)
-    token = _token()
     log_path = str(tmp_path / "log.jsonl")
     doc = _proposals_doc([_entry()])
+    token = token_for(doc)
     report = execution_mod.execute(doc, _approve(doc), DriveWriter(),
                                    log_path, execute=True,
                                    write_token=token)
@@ -87,13 +84,13 @@ def test_rollback_without_token_refused(monkeypatch, tmp_path):
     log_path = str(tmp_path / "log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     assert fake.state[FILE_ID]["name"] == PROPOSED_NAME
     with pytest.raises(GateRefused, match="write token"):
         execution_mod.rollback(log_path, DriveWriter(), execute=True)
     assert fake.state[FILE_ID]["name"] == PROPOSED_NAME  # untouched
     report = execution_mod.rollback(log_path, DriveWriter(), execute=True,
-                                    write_token=_token())
+                                    write_token=token_for(log_path))
     assert len(report["restored"]) == 1
     assert fake.state[FILE_ID]["name"] == ORIGINAL_NAME
 
@@ -103,7 +100,7 @@ def test_rollback_dry_run_still_needs_no_token(monkeypatch, tmp_path):
     log_path = str(tmp_path / "log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     writes = len(fake.writes)
     report = execution_mod.rollback(log_path, DriveWriter(), execute=False)
     assert report["refused"]
@@ -116,7 +113,7 @@ def test_token_cannot_be_forged():
         WriteToken(object())
     with pytest.raises(TypeError):
         WriteToken()
-    token = mint_write_token()
+    token = mint_write_token([])
     assert isinstance(token, WriteToken)
     assert not token.spent
 
@@ -163,7 +160,7 @@ def test_concurrent_calls_do_not_share_authorization(monkeypatch, tmp_path):
             report = execution_mod.execute(
                 doc, _approve(doc), DriveWriter(),
                 str(tmp_path / "log.jsonl"), execute=True,
-                write_token=_token())
+                write_token=token_for(doc))
             results.append(report)
         except Exception as exc:  # noqa: BLE001 - collected, asserted below
             errors.append(exc)

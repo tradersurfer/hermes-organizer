@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0
+
+### New
+
+- **Try the demo** from the pane, with one click. Before, it took a terminal command, two lines in `.env` and a restart. Demo files and real ones are kept in separate folders, and a demo approval cannot run on a real Drive.
+- **An approval covers the whole operation**, including the file's name and folder right now. If the file is moved or renamed in Drive after your yes, that yes no longer counts.
+- **A write token names the changes it is good for.** A run or undo holding anything else is refused before its first write.
+- **Refused undos are logged**, next to the changes that ran.
+
+The last three come from BrandonDucar's review of NousResearch/hermes-agent#174459.
+
+### Fixed
+
+- The install line in the README failed in Hermes Desktop's installer, which reads `owner/repo/folder`, not `owner/repo#folder`. The new one works in both.
+- The demo no longer waits a second between calls to its pretend Drive.
+- Demo images use Arial on Windows and macOS, which on-device OCR reads better than the fallback font.
+- The README names the one file read outside Hermes, and describes Google's `drive.file` permission correctly.
+
 ## 0.2.0
 
 **v0.1.2 did not work when installed.** Hermes installs only the plugin's folder, and the core lived outside it, so every tool answered "core package not found". Hermes's validator did not catch it. This version ships the core inside the plugin.

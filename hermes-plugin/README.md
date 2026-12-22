@@ -2,7 +2,7 @@
 
 Finds unnamed images in Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked in Drive and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.2.0 (what changed: the repository's CHANGELOG).
+- **Version:** 0.3.0 (what changed: the repository's CHANGELOG).
 - **A live pane in Hermes Desktop**, docked by your sessions: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
@@ -10,7 +10,7 @@ Finds unnamed images in Google Drive, proposes a clean name and folder for each,
 ## Turn it on
 
 ```bash
-hermes plugins install tradersurfer/hermes-organizer#hermes-plugin
+hermes plugins install tradersurfer/hermes-organizer/hermes-plugin
 hermes plugins enable hermes-organizer
 hermes gateway restart
 ```
@@ -21,22 +21,11 @@ Then in Hermes Desktop: **Capabilities → Plugins → Hermes Organizer → on**
 
 ## Try it without a Google account
 
-This puts 10 made-up images in a pretend Drive that lives in one file:
+Open the Organizer pane and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo without a Google account. A "Demo Drive" badge shows while it is on.
 
-```bash
-python <HERMES_HOME>/plugins/hermes-organizer/demo/seed_demo.py --data-dir <an empty folder>
-```
+Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real Drive. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
 
-Add these two lines to Hermes's `.env`, restart the gateway, and open the pane:
-
-```
-ORGANIZER_DATA_DIR=<that folder>
-ORGANIZER_DRIVE_CHANNEL=demo
-```
-
-The pane shows a "Demo Drive" badge while this is on. Remove the two lines to go back to the real one. `demo/demo_flow.py` runs the whole loop in a terminal instead.
-
-Any Python 3 can start the script. It finds the packages Hermes installed for the plugin; from a plain checkout, install `requirements.txt` first.
+`demo/demo_flow.py` runs the whole loop in a terminal instead.
 
 ## Connect Google Drive
 
@@ -51,7 +40,7 @@ Hermes does the signing in. The plugin never sees your token.
    ```
 3. In your own terminal: `hermes auth add hermes-organizer:google-drive`
 
-It asks for full Drive access. Google's narrower `drive.file` permission only covers files an app created itself, so it cannot rename the ones you already have.
+It asks for full Drive access. Google's narrower `drive.file` permission covers only files an app created or files you pick one by one in Google's own file picker. It cannot scan a folder, which is what this plugin does.
 
 ## Optional: a vision model
 
@@ -73,12 +62,13 @@ If the daily allowance runs out during a scan, the scan finishes on OCR alone an
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
 
-An approval ties to a proposal by a hash. That catches changed and stale proposals. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md section 6 explains the limits.
+An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md section 6 explains the limits.
 
 ## What it touches
 
 - **Network:** Google Drive (list, read, create folder, rename and move) through Hermes's sign-in. With a vision key, the images it needs a second look at go to Cloudflare or Google Gemini. No telemetry.
 - **Files:** reads the folders you ask it to scan. Writes to its data folder, `<HERMES_HOME>/plugin-data/hermes-organizer/`, and to paths you name. Drive scans keep working copies of the images in a temporary folder.
+- **One file outside Hermes:** if you use Cloudflare for vision, it can read your account ID (not a secret) from `~/.config/hermes-organizer/cloudflare_account_id`.
 - **What is in those files:** scan reports contain the text read from your images, which can include personal details. They stay on your machine. Your agent, and so your model provider, sees a short excerpt of each.
 - **Commands:** if a `hatch_gws_cli` command is installed (a development setup), Drive calls use it instead of Hermes's sign-in.
 - **Dependencies:** `pydantic` and `rapidocr-onnxruntime`, which includes its OCR models. Nothing binary ships in this repository.

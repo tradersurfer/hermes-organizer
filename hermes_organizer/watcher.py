@@ -368,6 +368,7 @@ def _build_result(f, text: str, engine: str,
         file_id=f.file_id, original_name=f.name, mime_type=f.mime_type,
         size_bytes=f.size_bytes, modified_time=f.modified_time,
         content_hash=getattr(f, "content_hash", None),
+        source_folder_ids=sorted(getattr(f, "parents", None) or []) or None,
     )
     if classification.subcategory == "Requires_Human_Review":
         proposed, folder = review_proposal(f.name)

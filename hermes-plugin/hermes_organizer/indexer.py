@@ -100,6 +100,8 @@ class RateLimiter:
         self._last = 0.0
 
     def wait(self) -> None:
+        if drive_channel.channel_name() == "demo":
+            return  # a file on this computer, with no limit to respect
         now = time.monotonic()
         gap = 1.0 / self.rate
         wait_for = self._last + gap - now

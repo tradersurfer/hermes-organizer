@@ -94,7 +94,7 @@ def test_two_executes_at_once_do_not_share_authorization(
     minted = []
     real_mint = ex.mint_write_token
     monkeypatch.setattr(ex, "mint_write_token",
-                        lambda: minted.append(real_mint()) or minted[-1])
+                        lambda covers: minted.append(real_mint(covers)) or minted[-1])
     writing, release = threading.Event(), threading.Event()
     real_update = ex.DriveWriter.update_file
 

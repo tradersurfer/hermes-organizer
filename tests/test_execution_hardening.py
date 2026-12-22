@@ -17,6 +17,7 @@ from hermes_organizer.proposals import (
     write_proposals,
 )
 from test_execution import (  # noqa: F401
+    token_for,
     FILE_ID,
     ORIGINAL_NAME,
     PROPOSED_NAME,
@@ -34,12 +35,12 @@ from test_execution import (  # noqa: F401
 
 def _execute(doc, log):
     return ex.execute(doc, _approve(doc), ex.DriveWriter(), str(log),
-                      execute=True, write_token=ex.mint_write_token())
+                      execute=True, write_token=token_for(doc))
 
 
 def _rollback(log):
     return ex.rollback(str(log), ex.DriveWriter(), execute=True,
-                       write_token=ex.mint_write_token())
+                       write_token=token_for(str(log)))
 
 
 @pytest.fixture()
@@ -129,7 +130,7 @@ def test_a_name_taken_after_planning_stops_the_run(monkeypatch, log):
 
     with pytest.raises(ex.GateRefused, match="appeared in"):
         ex.execute(doc, _approve(doc), ex.DriveWriter(), str(log),
-                   execute=True, write_token=ex.mint_write_token(),
+                   execute=True, write_token=token_for(doc),
                    on_progress=someone_saves_a_file)
     assert fake.writes == []
     assert fake.state[FILE_ID]["name"] == ORIGINAL_NAME
@@ -174,7 +175,7 @@ def test_progress_reports_every_file_and_the_end(monkeypatch, log):
     _drive(monkeypatch, _two_files())
     doc, seen = _two_file_docs(), []
     ex.execute(doc, _approve(doc), ex.DriveWriter(), str(log), execute=True,
-               write_token=ex.mint_write_token(),
+               write_token=token_for(doc),
                on_progress=lambda *a: seen.append(a))
     assert seen == [(0, 2, ORIGINAL_NAME), (1, 2, "attachment (8).jpg"),
                     (2, 2, None)]
@@ -274,7 +275,7 @@ def test_subset_keeps_hashes_and_runs_alone(monkeypatch, log):
     # The whole scan still refuses: one file in it has no approval.
     assert match_approvals(doc, approvals)[1]
     ex.execute(batch, approvals, ex.DriveWriter(), str(log), execute=True,
-               write_token=ex.mint_write_token())
+               write_token=token_for(batch))
     assert fake.state[FILE_ID]["name"] == ORIGINAL_NAME
     assert fake.state["file-2"]["name"] != "attachment (8).jpg"
 

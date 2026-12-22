@@ -174,9 +174,16 @@ def _drive(monkeypatch, files=None):
     return fake
 
 
-def _token():
-    """Mint a fresh single-use write token for one execute()/rollback() call."""
-    return execution_mod.mint_write_token()
+def token_for(what):
+    """A fresh write token for one approvals/proposals document, or for
+    undoing one log file."""
+    if isinstance(what, str):
+        return execution_mod.mint_write_token(
+            execution_mod.hashes_of(execution_mod.active_records(
+                execution_mod.load_log(what))))
+    return execution_mod.mint_write_token(
+        execution_mod.hashes_of(what["proposals"]))
+
 
 
 # --- gates ---
@@ -204,7 +211,7 @@ def test_execute_refuses_unapproved_entry(monkeypatch, tmp_path):
     doc = _proposals_doc([_entry()])  # approved stays False
     with pytest.raises(GateRefused, match="not approved"):
         execution_mod.execute(doc, doc, DriveWriter(),
-                              str(tmp_path / "log.jsonl"), execute=True, write_token=_token())
+                              str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(doc))
     assert fake.writes == []
 
 
@@ -215,7 +222,7 @@ def test_execute_refuses_on_hash_mismatch(monkeypatch, tmp_path):
     approvals["proposals"][0]["proposal_hash"] = "0" * 64  # tampered
     with pytest.raises(GateRefused, match="hash mismatch"):
         execution_mod.execute(proposals, approvals, DriveWriter(),
-                              str(tmp_path / "log.jsonl"), execute=True, write_token=_token())
+                              str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(proposals))
     assert fake.writes == []
 
 
@@ -229,7 +236,7 @@ def test_execute_refuses_stale_approval_after_rescan(monkeypatch, tmp_path):
         FILE_ID, "2026-11-14_ProductPhoto_other_mockup.jpg", TARGET_PATH)
     with pytest.raises(GateRefused, match="hash mismatch"):
         execution_mod.execute(rescanned, old_approvals, DriveWriter(),
-                              str(tmp_path / "log.jsonl"), execute=True, write_token=_token())
+                              str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(rescanned))
     assert fake.writes == []
 
 
@@ -250,7 +257,7 @@ def test_execute_refuses_when_target_name_exists(monkeypatch, tmp_path):
     doc = _proposals_doc([_entry()])
     with pytest.raises(GateRefused, match="already exists"):
         execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                              str(tmp_path / "log.jsonl"), execute=True, write_token=_token())
+                              str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(doc))
     assert fake.writes == []
 
 
@@ -261,7 +268,7 @@ def test_execute_refuses_when_file_state_changed(monkeypatch, tmp_path):
     doc = _proposals_doc([_entry()])
     with pytest.raises(GateRefused, match="changed since the plan"):
         execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                              str(tmp_path / "log.jsonl"), execute=True, write_token=_token())
+                              str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(doc))
     assert fake.writes == []
 
 
@@ -302,7 +309,7 @@ def test_happy_path_renames_moves_and_logs(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _proposals_doc([_entry()])
     report = execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                                   log_path, execute=True, write_token=_token())
+                                   log_path, execute=True, write_token=token_for(doc))
     assert len(report["executed"]) == 1
     assert len(report["folders_created"]) == 3  # Work, Product Photos, 2026
     assert report["verification"][0]["ok"] is True
@@ -340,9 +347,9 @@ def test_rollback_restores_original_name_and_parents(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     writes_after_execute = len(fake.writes)
-    report = execution_mod.rollback(log_path, DriveWriter(), execute=True, write_token=_token())
+    report = execution_mod.rollback(log_path, DriveWriter(), execute=True, write_token=token_for(log_path))
     assert len(report["restored"]) == 1
     assert report["restored"][0]["restored_name"] == ORIGINAL_NAME
     assert report["restored"][0]["restored_parent_ids"] == [SRC_FOLDER]
@@ -357,7 +364,7 @@ def test_rollback_dry_run_makes_no_writes(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     writes_after_execute = len(fake.writes)
     report = execution_mod.rollback(log_path, DriveWriter(), execute=False)
     assert report["refused"]  # dry-run refusal message
@@ -372,7 +379,7 @@ def test_verification_detects_mismatch(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     # Someone renames the file externally after execution.
     fake.state[FILE_ID]["name"] = "someone-else-renamed-me.jpg"
     verification = execution_mod.verify_log(log_path, DriveWriter())
@@ -387,9 +394,9 @@ def test_rollback_reports_missing_file(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _proposals_doc([_entry()])
     execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                          log_path, execute=True, write_token=_token())
+                          log_path, execute=True, write_token=token_for(doc))
     del fake.state[FILE_ID]  # file gone from Drive
-    report = execution_mod.rollback(log_path, DriveWriter(), execute=True, write_token=_token())
+    report = execution_mod.rollback(log_path, DriveWriter(), execute=True, write_token=token_for(log_path))
     assert report["restored"] == []
     assert len(report["missing"]) == 1
 
@@ -416,7 +423,7 @@ def test_update_timeout_applied_is_logged_and_continues(monkeypatch, tmp_path):
     log_path = str(tmp_path / "execution-log.jsonl")
     doc = _two_file_docs()
     report = execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                                   log_path, execute=True, write_token=_token())
+                                   log_path, execute=True, write_token=token_for(doc))
     assert len(report["executed"]) == 2
     assert all(v["ok"] for v in report["verification"])
     records = [r for r in execution_mod.load_log(log_path)
@@ -434,7 +441,7 @@ def test_update_timeout_dropped_aborts_run(monkeypatch, tmp_path):
     doc = _two_file_docs()
     with pytest.raises(execution_mod.ExecutionError, match="timed out"):
         execution_mod.execute(doc, _approve(doc), DriveWriter(),
-                              log_path, execute=True, write_token=_token())
+                              log_path, execute=True, write_token=token_for(doc))
     records = [r for r in execution_mod.load_log(log_path)
                if "file_id" in r] if os.path.exists(log_path) else []
     assert records == []

@@ -1,4 +1,4 @@
-// Hermes Organizer — live dashboard pane (v0.2.0).
+// Hermes Organizer — live dashboard pane (v0.3.0).
 //
 // A single ESM file, loaded uncompiled. It imports only the three
 // specifiers the loader resolves and builds UI with jsx()/jsxs() calls
@@ -429,6 +429,17 @@ function OrganizerPane(props) {
     })
   })
 
+  const switchDemo = (on) => act('demo', async () => {
+    const out = await post('/demo', { on }, 120000)
+    if (out.status !== 'success') throw new Error(out.error || 'The demo could not be switched.')
+    // Nothing picked or previewed on one Drive may carry over to the other.
+    setChecked({})
+    setPinned(null)
+    setRun(null)
+    setUndo(null)
+    setConfirming(null)
+  })
+
   // ------------------------------------------------------------ render
 
   const column = { display: 'flex', flexDirection: 'column', gap: 10 }
@@ -456,6 +467,7 @@ function OrganizerPane(props) {
   }
 
   const counts = board.counts
+  const scanning = Boolean(board.activity && board.activity.phase === 'running')
   const working = Boolean(busy) || board.busy
   const waitingCount = counts.proposed + counts.restored
   const doneCount = counts.verified + counts.moved
@@ -483,13 +495,17 @@ function OrganizerPane(props) {
     jsxs('header', {
       children: [
         jsxs('div', {
-          style: { display: 'flex', alignItems: 'center', gap: 6 },
+          style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
           children: [
             jsx(Text, { strong: true, size: 14, children: 'Organizer' }),
             board.channel === 'demo' ? jsx(Badge, { variant: 'warn', children: 'Demo Drive, no real files' }) : null,
+            board.demo ? jsx(Button, {
+              size: 'sm', variant: 'outline', disabled: working, loading: busy === 'demo',
+              onClick: () => switchDemo(false), children: 'Leave the demo',
+            }) : null,
           ],
         }),
-        file ? jsx(Text, { dim: true, size: 11, children: (board.source || 'Scan') + (board.generated_at ? ', ' + when(board.generated_at) : '') }) : null,
+        file ? jsx(Text, { dim: true, size: 11, children: (board.channel === 'demo' ? 'Practice scan' : board.source || 'Scan') + (board.generated_at ? ', ' + when(board.generated_at) : '') }) : null,
       ],
     }, 'header'),
 
@@ -550,10 +566,20 @@ function OrganizerPane(props) {
       ],
     }, 'approve') : null,
 
-    file && rows.length ? groups : jsx(EmptyState, {
+    file && rows.length ? groups : scanning ? null : jsx(EmptyState, {
       title: file ? 'That scan found no files' : 'Nothing scanned yet',
       description: 'Ask Hermes: “Scan my Drive folder and propose names.” Suggestions show up here for your OK.',
     }, 'empty'),
+
+    !file && !scanning && board.channel !== 'demo' ? jsxs(Box, {
+      children: [
+        jsx(Text, { children: 'New here? Practice on 10 made-up images. No Google account, and your own files are not touched.' }),
+        jsx(Buttons, { children: jsx(Button, {
+          size: 'sm', disabled: working, loading: busy === 'demo',
+          onClick: () => switchDemo(true), children: 'Try the demo',
+        }) }),
+      ],
+    }, 'demo') : null,
 
     undo ? jsx(UndoCard, {
       items: undo.items, busy: busy === 'undo', confirming: confirming === 'undo',

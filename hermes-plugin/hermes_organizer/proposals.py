@@ -7,8 +7,9 @@ can approve, and reads back the approvals file they edited.
 
 Flow:
   1. run_scan.py --proposals proposals.json writes one entry per
-     scanned file, each with ``proposal_hash`` (SHA-256 of file_id +
-     proposed_filename + target_folder_path) and ``approved: false``.
+     scanned file, each with ``proposal_hash`` (SHA-256 of the whole
+     operation: the file, its name and folder now, its new name and
+     folder) and ``approved: false``.
   2. The user copies proposals.json to approvals.json and flips
      ``approved`` to true on the entries they accept. They must not
      edit the proposed filename or folder — the hash catches that.
@@ -36,16 +37,24 @@ PROPOSALS_VERSION = 1
 
 
 def proposal_hash(file_id: str, proposed_filename: str | None,
-                  target_folder_path: str | None) -> str | None:
-    """Hash binding one proposal to one file.
+                  target_folder_path: str | None,
+                  original_name: str | None = None,
+                  source_folder_ids=None) -> str | None:
+    """Hash binding one approval to one whole operation: which file, what
+    it is called and where it is now, and what it becomes and where it goes.
 
     None when there is no proposal to bind (human-review entries).
     The separator (NUL) cannot appear in a Drive file ID, filename,
-    or folder path, so the hash is unambiguous.
+    or folder path, so the hash is unambiguous. Without a recorded source
+    folder (a local file, or a scan from before 0.3.0) the hash covers
+    the file, its new name and its new folder.
     """
     if not proposed_filename:
         return None
-    material = "\0".join([file_id, proposed_filename, target_folder_path or ""])
+    parts = [file_id, proposed_filename, target_folder_path or ""]
+    if source_folder_ids is not None:
+        parts += [original_name or "", *sorted(source_folder_ids)]
+    material = "\0".join(parts)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -59,10 +68,12 @@ def build_proposals(results, source: str = "") -> dict:
             "original_name": r.metadata.original_name,
             "proposed_filename": proposed,
             "target_folder_path": r.target_folder_path,
+            "source_folder_ids": r.metadata.source_folder_ids,
             "subcategory": r.visual_classification.subcategory,
             "confidence": r.visual_classification.confidence,
             "proposal_hash": proposal_hash(
-                r.metadata.file_id, proposed, r.target_folder_path
+                r.metadata.file_id, proposed, r.target_folder_path,
+                r.metadata.original_name, r.metadata.source_folder_ids,
             ),
             "approved": False,
         })
@@ -226,7 +237,8 @@ def match_approvals(proposals_doc: dict, approvals_doc: dict
             )
             continue
         expected = proposal_hash(
-            file_id, entry["proposed_filename"], entry["target_folder_path"]
+            file_id, entry["proposed_filename"], entry["target_folder_path"],
+            entry.get("original_name"), entry.get("source_folder_ids"),
         )
         if decision.get("proposal_hash") != expected:
             problems.append(

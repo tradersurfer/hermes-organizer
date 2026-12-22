@@ -25,6 +25,7 @@ import subprocess
 import time
 from urllib.parse import quote, urlencode
 
+from . import workspace
 from .errors import (
     DriveAuthError,
     DriveCliError,
@@ -59,6 +60,8 @@ def _hermes_request():
 
 def channel_name() -> str:
     """The channel in use: ``cli``, ``hermes`` or ``demo``."""
+    if workspace.demo_on():
+        return "demo"
     choice = (os.environ.get("ORGANIZER_DRIVE_CHANNEL") or "auto").strip().lower()
     if choice not in CHANNELS:
         raise ValueError(

@@ -7,17 +7,21 @@ work. In order:
 2. Inside Hermes: ``<HERMES_HOME>/plugin-data/hermes-organizer/``, the
    per-plugin folder that survives plugin updates.
 3. Otherwise the current directory (the standalone CLI).
+
+While the pane's demo is on, both use a practice folder inside it.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 
 PLUGIN_NAME = "hermes-organizer"
 ACTIVITY_FILE = "organizer-activity.json"
 SEEN_FILE = "organizer-seen.json"
+DEMO_FILE = "organizer-demo.json"
 DEFAULT_LOG = "execution-log.jsonl"
 
 # A run that has not reported for this long is shown as stalled, not live.
@@ -35,10 +39,47 @@ def _hermes_data_dir() -> str | None:
         return None
 
 
-def data_dir() -> str:
-    """The shared data folder."""
+def base_dir() -> str:
+    """The data folder for real files."""
     return (os.environ.get("ORGANIZER_DATA_DIR")
             or _hermes_data_dir() or os.getcwd())
+
+
+def _demo_folder() -> str | None:
+    """The practice folder when the demo is on.
+
+    Anything unexpected in the switch file means "off": a damaged file
+    must never point the tools somewhere else.
+    """
+    base = base_dir()
+    try:
+        with open(os.path.join(base, DEMO_FILE), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        name = doc["folder"] if doc.get("on") is True else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not isinstance(name, str) or not re.fullmatch(r"demo-[0-9-]+", name):
+        return None
+    folder = os.path.join(base, name)
+    return folder if os.path.isdir(folder) else None
+
+
+def demo_on() -> bool:
+    """True while the pane's demo is on. The data folder and the Drive
+    channel both follow this one answer, so practice files and real ones
+    are never mixed."""
+    return _demo_folder() is not None
+
+
+def set_demo(folder: str | None) -> None:
+    """Turn the demo on for a folder made by ``demo_mode``, or off."""
+    write_json(os.path.join(base_dir(), DEMO_FILE),
+               {"on": folder is not None, "folder": folder})
+
+
+def data_dir() -> str:
+    """The shared data folder: the practice one while the demo is on."""
+    return _demo_folder() or base_dir()
 
 
 def is_managed() -> bool:

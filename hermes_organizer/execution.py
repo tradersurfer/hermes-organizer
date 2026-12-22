@@ -83,14 +83,15 @@ class WriteToken:
     requests could interleave on the shared flag).
     """
 
-    __slots__ = ("_spent",)
+    __slots__ = ("_spent", "covers")
 
-    def __init__(self, key: object) -> None:
+    def __init__(self, key: object, covers=()) -> None:
         if key is not _MINT_KEY:
             raise TypeError(
                 "WriteToken must be minted via mint_write_token()"
             )
         self._spent = False
+        self.covers = frozenset(covers)
 
     @property
     def spent(self) -> bool:
@@ -101,8 +102,22 @@ class WriteToken:
         self._spent = True
 
 
-def mint_write_token() -> WriteToken:
+def _name_of(entry: dict) -> str:
+    """What a token calls one change: its proposal hash. Logs from early
+    versions have none, so those go by file ID."""
+    return entry.get("proposal_hash") or entry["file_id"]
+
+
+def hashes_of(entries) -> set[str]:
+    """The changes a token for these proposals or log records covers."""
+    return {_name_of(e) for e in entries}
+
+
+def mint_write_token(covers) -> WriteToken:
     """Mint a fresh single-use write token for one execute()/rollback() call.
+
+    ``covers`` names every change it is good for (see ``hashes_of``). A
+    run holding any other change is refused before its first write.
 
     Call this only at the approved moment: run_execute.py --execute,
     or the plugin's organizer_execute / organizer_rollback with
@@ -110,7 +125,7 @@ def mint_write_token() -> WriteToken:
     write anything — it only creates the per-call authorization the
     write path requires alongside execute=True.
     """
-    return WriteToken(_MINT_KEY)
+    return WriteToken(_MINT_KEY, covers)
 
 
 def _require_write_token(token: object) -> WriteToken:
@@ -129,6 +144,19 @@ def _require_write_token(token: object) -> WriteToken:
         )
     token._spend()
     return token
+
+
+def _require_covered(token: WriteToken, entries, what: str) -> None:
+    """Refuse the whole run when the token does not name every change."""
+    outside = [e["original_name"] for e in entries
+               if _name_of(e) not in token.covers]
+    if outside:
+        raise GateRefused(
+            f"{what} refused: the write token does not cover "
+            + ", ".join(repr(n) for n in outside)
+            + ". A token is good only for the changes it was made for; "
+            "nothing was written."
+        )
 
 
 DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -454,6 +482,17 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
                 "reason": "already renamed and in the target folder",
             })
             continue
+        source = entry.get("source_folder_ids")
+        if source is not None and (
+                set(current_parents) != set(source)
+                or current.get("name") != entry["original_name"]):
+            # The yes was for a file with this name in this folder.
+            result["refused"].append(
+                f"{entry['original_name']!r}: it was moved or renamed in "
+                "Drive since it was scanned — scan again and approve what "
+                "it is now"
+            )
+            continue
         if target_id is not None:
             collider = _check_collision(
                 drive, target_id, entry["proposed_filename"], file_id
@@ -475,7 +514,8 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             "target_folder_id": target_id,
             "proposal_hash": proposal_hash(
                 file_id, entry["proposed_filename"],
-                entry["target_folder_path"],
+                entry["target_folder_path"], entry["original_name"],
+                source,
             ),
         })
     if result["refused"]:
@@ -505,12 +545,13 @@ def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             "Execution refused: pass execute=True with --execute on the "
             "command line. Dry-run is the default; nothing was written."
         )
-    _require_write_token(write_token)
+    token = _require_write_token(write_token)
     planned = plan(proposals_doc, approvals_doc, drive, root_folder_id)
     if planned["refused"]:
         raise GateRefused(
             "Execution refused:\n- " + "\n- ".join(planned["refused"])
         )
+    _require_covered(token, planned["steps"], "Execution")
     report: dict = {
         "executed": [],
         "skipped": planned["skipped"],
@@ -733,7 +774,25 @@ def rollback(log_path: str, drive: DriveWriter, *,
             for r in reversed(records)
         ]
         return report
-    _require_write_token(write_token)
+
+    def refused(reason: str) -> str:
+        # Kept with the changes themselves: someone reading the log later
+        # should see the undo that was turned down, not only the ones
+        # that ran.
+        append_log_record(log_path, {
+            "action": "undo_refused", "reason": reason, "timestamp": _now()})
+        return reason
+
+    try:
+        token = _require_write_token(write_token)
+        _require_covered(token, records, "Undo")
+    except GateRefused as exc:
+        refused(str(exc))
+        raise
+    if not records:
+        report["refused"].append(refused(
+            "Nothing to undo: every change in this log was already undone."))
+        return report
     for record in reversed(records):
         file_id = record["file_id"]
 

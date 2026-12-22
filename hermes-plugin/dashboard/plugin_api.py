@@ -388,6 +388,7 @@ def _build_board(file: str | None) -> dict:
         "status": "success",
         "data_dir": get_data_dir(),
         "channel": tools_mod.drive_channel.channel_name(),
+        "demo": tools_mod.workspace.demo_on(),
         "activity": tools_mod.workspace.read_activity(),
         "busy": _RUN_LOCK.locked(),
         "file": chosen,
@@ -582,6 +583,49 @@ async def post_rollback(body: dict) -> dict:
         _broadcast("rollback.updated",
                    {"log_path": log_path,
                     "restored": len(out.get("restored", []))})
+    return out
+
+
+# The demo's first scan, kept so it is not dropped while it runs.
+_DEMO_SCAN = None
+
+
+def _switch_demo(on: bool) -> dict:
+    """Swap practice files for real ones, or back. Refuses mid-run."""
+    tools_mod, err = _load_tools()
+    if tools_mod is None or tools_mod._CORE is None:
+        return {"status": "error", "error": err or tools_mod._CORE_ERROR}
+    if not _RUN_LOCK.acquire(blocking=False):
+        return dict(_BUSY)
+    try:
+        activity = tools_mod.workspace.read_activity() or {}
+        if activity.get("phase") == "running":
+            return dict(_BUSY)
+        demo_mode = importlib.import_module(
+            tools_mod.workspace.__name__.rpartition(".")[0] + ".demo_mode")
+        tools_mod.workspace.set_demo(demo_mode.create() if on else None)
+        return {"status": "success", "demo": on, "folder_id": demo_mode.INBOX}
+    except (OSError, ImportError) as exc:
+        return {"status": "error",
+                "error": f"The demo could not be set up: {exc}"}
+    finally:
+        _RUN_LOCK.release()
+
+
+@router.post("/demo")
+async def post_demo(body: dict) -> dict:
+    """Turn the demo on or off. On makes a fresh practice Drive and starts
+    reading it; the pane shows the progress like any other scan. Real
+    files, approvals and logs stay where they are."""
+    global _DEMO_SCAN
+    on = body.get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        return {"status": "error", "error": "'on' must be true or false"}
+    out = await asyncio.to_thread(_switch_demo, on)
+    if out["status"] == "success" and on:
+        _DEMO_SCAN = asyncio.ensure_future(asyncio.to_thread(
+            _call_tool, "organizer_scan",
+            {"drive_folder_id": out["folder_id"], "vision": "off"}))
     return out
 
 

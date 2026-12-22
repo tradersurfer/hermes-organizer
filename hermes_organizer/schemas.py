@@ -29,6 +29,7 @@ class FileMetadata(BaseModel):
     mime_type: str
     size_bytes: int | None = None
     modified_time: str | None = None
+    source_folder_ids: list[str] | None = Field(default=None, description="Drive folders the file was in when scanned; None for a local file")
     content_hash: str | None = Field(default=None, description="SHA-256 of the file bytes, for duplicate detection")
 
 

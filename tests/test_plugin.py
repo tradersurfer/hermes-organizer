@@ -74,7 +74,7 @@ def test_manifest_parses_and_lists_seven_tools():
     with open(os.path.join(PLUGIN_DIR, "plugin.yaml"), encoding="utf-8") as fh:
         manifest = yaml.safe_load(fh)
     assert manifest["name"] == "hermes-organizer"
-    assert manifest["version"] == "0.2.0"
+    assert manifest["version"] == "0.3.0"
     assert manifest["author"] == "tradersurfer93"
     assert manifest["license"] == "MIT"
     assert manifest["requires_hermes"] == ">=0.22.3"

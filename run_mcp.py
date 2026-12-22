@@ -89,7 +89,7 @@ class Server:
                 "protocolVersion": (asked if asked in PROTOCOL_VERSIONS
                                     else PROTOCOL_VERSIONS[0]),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "hermes-organizer", "version": "0.2.0"},
+                "serverInfo": {"name": "hermes-organizer", "version": "0.3.0"},
                 "instructions": INSTRUCTIONS,
             })
         if method == "ping":

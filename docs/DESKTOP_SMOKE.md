@@ -4,7 +4,7 @@ Five minutes on your own machine, with pretend files. Do this before connecting 
 
 **Set up**
 
-1. `hermes plugins install tradersurfer/hermes-organizer#hermes-plugin`, then `hermes plugins enable hermes-organizer`.
+1. `hermes plugins install tradersurfer/hermes-organizer/hermes-plugin`, then `hermes plugins enable hermes-organizer`.
 2. Make the demo files (any Python 3 can start this):
    `python <HERMES_HOME>/plugins/hermes-organizer/demo/seed_demo.py --data-dir <an empty folder>`
 3. Add to Hermes's `.env`: `ORGANIZER_DATA_DIR=<that folder>` and `ORGANIZER_DRIVE_CHANNEL=demo`.

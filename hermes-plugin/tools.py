@@ -108,6 +108,10 @@ _EXCERPT_CHARS = 160
 def _ok(payload: dict) -> str:
     payload = dict(payload)
     payload.setdefault("status", "success")
+    if workspace is not None and workspace.demo_on():
+        payload["demo_drive"] = (
+            "The demo is on: these are made-up files, not the user's Drive. "
+            "Tell them so. They can leave it in the Organizer pane.")
     return json.dumps(payload)
 
 
@@ -477,7 +481,10 @@ def organizer_execute(args, **kwargs) -> str:
 
         report = _execution.execute(
             proposals_doc, approvals_doc, drive, log_path,
-            execute=True, write_token=_execution.mint_write_token(),
+            execute=True,
+            write_token=_execution.mint_write_token(_execution.hashes_of(
+                e for e in approvals_doc["proposals"]
+                if e.get("approved") is True and e.get("proposal_hash"))),
             root_folder_id=root_folder_id, on_progress=progress,
         )
         out = {
@@ -551,7 +558,9 @@ def organizer_rollback(args, **kwargs) -> str:
         if not log_path:
             return _err("Pass 'log_path'.")
         do_execute = _flag(parsed, "execute")
-        token = _execution.mint_write_token() if do_execute else None
+        token = (_execution.mint_write_token(_execution.hashes_of(
+            _execution.active_records(_execution.load_log(log_path))))
+            if do_execute else None)
         report = _execution.rollback(
             log_path, _execution.DriveWriter(), execute=do_execute,
             write_token=token,
@@ -566,6 +575,9 @@ def organizer_rollback(args, **kwargs) -> str:
         }
         if "would_restore" in report:
             out["would_restore"] = report["would_restore"]
+        if do_execute and report["refused"]:
+            out["status"] = "error"
+            out["error"] = " ".join(report["refused"])
         if report["failed"]:
             out["status"] = "error"
             out["error"] = (
