@@ -1,4 +1,4 @@
-"""Hermes Organizer dashboard backend (plugin_api.py, v0.1.0).
+"""Hermes Organizer dashboard backend.
 
 FastAPI router mounted under ``/api/plugins/hermes-organizer/`` by the
 Hermes gateway (see the Desktop Plugin SDK docs: a plugin's
@@ -10,10 +10,12 @@ What this module does:
   - Reads the proposals / approvals / execution-log files the agent
     tools wrote, from one data directory, and serves them as JSON.
   - Approve / plan / execute / rollback / verify go through the
-    existing tool handlers (``hermes_plugin.tools``) and the core
-    gates (``hermes_organizer/proposals.py`` + ``execution.py``).
-    Nothing here re-implements approval or execution logic, and
-    nothing here touches Drive directly.
+    existing tool handlers (the plugin's tools.py) and the core gates
+    (proposals.py + execution.py). Nothing here re-implements approval
+    or execution logic, and nothing here touches Drive directly.
+  - Runs that work off the event loop. A handler can take minutes
+    (one Drive call a second), and this router shares its process with
+    the whole gateway.
 
 What it never does:
   - Never reads or writes outside the data directory. Every file
@@ -31,12 +33,13 @@ exists so the handlers can be exercised without the gateway.
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib.util
 import json
 import os
-import re
 import sys
-from datetime import datetime, timezone
+import threading
 from pathlib import Path
 
 # ---------------------------------------------------------------- FastAPI
@@ -88,10 +91,12 @@ PLUGIN_ID = "hermes-organizer"
 def get_data_dir() -> str:
     """Folder holding proposals / approvals / execution-log files.
 
-    ``ORGANIZER_DATA_DIR`` wins; otherwise the current working
-    directory. The agent (or the user, at install) points this at
-    the folder the tools write to — in this repo, ``sample_reports/``.
+    The same rule the tools use, from the same function: the pane and
+    the tools must look at one folder.
     """
+    tools_mod, _err = _load_tools()
+    if tools_mod is not None and tools_mod.workspace is not None:
+        return tools_mod.workspace.data_dir()
     return os.environ.get("ORGANIZER_DATA_DIR") or os.getcwd()
 
 
@@ -173,75 +178,101 @@ _TOOLS_ERROR: str | None = None
 
 
 def _load_tools():
-    """Load hermes_plugin.tools (hyphenated dir) via importlib.
+    """Load the plugin's tools module. Returns (module, error).
 
-    Same loader the plugin tests use. Cached after the first load.
-    Returns (tools_module, error_string).
+    The plugin directory may be hyphenated, so it is loaded by path.
+    Cached after the first load. ``hermes_plugin`` is a generic name:
+    when another plugin already holds it, this one uses its own.
     """
     global _TOOLS, _TOOLS_ERROR
     if _TOOLS is not None:
         return _TOOLS, None
     if _TOOLS_ERROR is not None:
         return None, _TOOLS_ERROR
+    init = _PLUGIN_DIR / "__init__.py"
     try:
-        if "hermes_plugin" not in sys.modules:
+        name = "hermes_plugin"
+        loaded = sys.modules.get(name)
+        if loaded is not None and Path(
+                getattr(loaded, "__file__", None) or "").resolve() != init:
+            name, loaded = "hermes_organizer_plugin", None
+        if loaded is None:
             spec = importlib.util.spec_from_file_location(
-                "hermes_plugin",
-                _PLUGIN_DIR / "__init__.py",
-                submodule_search_locations=[str(_PLUGIN_DIR)],
-            )
+                name, init, submodule_search_locations=[str(_PLUGIN_DIR)])
             pkg = importlib.util.module_from_spec(spec)
-            sys.modules["hermes_plugin"] = pkg
+            sys.modules[name] = pkg
             spec.loader.exec_module(pkg)
-        import hermes_plugin.tools as tools_mod
-
-        _TOOLS = tools_mod
+        _TOOLS = importlib.import_module(f"{name}.tools")
         return _TOOLS, None
     except Exception as exc:  # noqa: BLE001 - degraded, never crash the API
-        _TOOLS_ERROR = (
-            "Organizer plugin tools unavailable "
-            f"({_PLUGIN_DIR}: {exc}). Install the whole repository, "
-            "not the dashboard directory alone."
-        )
+        _TOOLS_ERROR = f"Organizer tools unavailable: {exc}"
         return None, _TOOLS_ERROR
-
-
-_CREDENTIAL_KEY = re.compile(r"api[_-]?key|token|secret|password|passwd|auth", re.I)
 
 
 def _refuse_credentials(body: dict) -> None:
     """Refuse credential-like keys or values in a request body.
 
-    Same rule as the tool handlers: credentials come from the host,
-    never from a request, and are never echoed back.
+    The tool handlers' own rule. Credentials come from the host, never
+    from a request, and are never echoed back.
     """
     if not isinstance(body, dict):
         raise ValueError("request body must be a JSON object")
-    for key, value in body.items():
-        if _CREDENTIAL_KEY.search(str(key)):
-            raise ValueError(
-                f"Refused: field {key!r} looks like a credential. "
-                "Pass paths and IDs only."
-            )
-        if isinstance(value, str) and _CREDENTIAL_KEY.search(value):
-            raise ValueError(
-                "Refused: a field value looks like a credential. "
-                "Pass paths and IDs only."
-            )
+    tools_mod, err = _load_tools()
+    if tools_mod is None or tools_mod._CORE is None:
+        raise ValueError(err or tools_mod._CORE_ERROR)
+    problem = tools_mod.credential_problem(body)
+    if problem:
+        raise ValueError(problem)
 
 
-def _call_tool(name: str, args: dict) -> dict:
-    """Call one hermes_plugin.tools handler and parse its JSON."""
+def _call_tool(name: str, args: dict, **kwargs) -> dict:
+    """Call one tool handler and parse its JSON."""
     tools_mod, err = _load_tools()
     if tools_mod is None:
         return {"status": "error", "error": err}
     try:
-        raw = getattr(tools_mod, name)(args)
+        raw = getattr(tools_mod, name)(args, **kwargs)
         payload = json.loads(raw)
         return payload if isinstance(payload, dict) else {
             "status": "error", "error": f"{name} returned non-object JSON"}
     except Exception as exc:  # noqa: BLE001 - handlers never raise; be safe
         return {"status": "error", "error": f"{name} failed: {exc}"}
+
+
+# One Drive-changing run at a time. This lock keeps two runs from
+# interleaving; it grants nothing. Permission to write is the core's
+# single-use token, minted inside the handler for that one call.
+_RUN_LOCK = threading.Lock()
+
+_BUSY = {
+    "status": "error",
+    "error": "Another run is still going. Wait for it to finish, then "
+             "try again. Nothing was changed by this request.",
+}
+
+
+async def _call_writer(name: str, args: dict) -> dict:
+    """Call a handler that may change Drive, one at a time, off the loop."""
+
+    def work() -> dict:
+        if not args.get("execute"):
+            return _call_tool(name, args)
+        if not _RUN_LOCK.acquire(blocking=False):
+            return dict(_BUSY)
+        try:
+            return _call_tool(name, args)
+        finally:
+            _RUN_LOCK.release()
+
+    return await asyncio.to_thread(work)
+
+
+def _execute_flag(body: dict) -> bool:
+    """Only a real JSON ``true`` executes."""
+    value = body.get("execute", False)
+    if not isinstance(value, bool):
+        raise ValueError("'execute' must be true or false")
+    return value
 
 
 def _broadcast(event: str, payload: dict) -> None:
@@ -264,46 +295,129 @@ def _broadcast(event: str, payload: dict) -> None:
 # ---------------------------------------------------------------- reads
 
 
-@router.get("/state")
-async def get_state() -> dict:
-    """Whole dashboard state in one call: file lists + latest docs."""
+def _read_all(names: list[str], read) -> list:
+    """Every readable file, oldest first. An unreadable one is skipped
+    here and reported by the endpoint that names it."""
+    root = Path(get_data_dir())
+    out = []
+    for name in sorted(names, key=lambda n: (root / n).stat().st_mtime):
+        with contextlib.suppress(OSError, ValueError):
+            out.append(read(name))
+    return out
+
+
+def _latest_doc(files: list[str]) -> dict | None:
+    latest = _latest(files)
+    if latest is None:
+        return None
+    try:
+        doc = _read_json(latest)
+    except (OSError, ValueError) as exc:
+        return {"file": latest, "error": str(exc)}
+    return {"file": latest, "summary": _summarize(doc), "doc": doc}
+
+
+def _build_state() -> dict:
     files = _list_data_files()
-    out: dict = {
-        "status": "success",
-        "data_dir": get_data_dir(),
-        "files": files,
-        "latest": {"proposals": None, "approvals": None, "log": None},
-    }
-    latest = _latest(files["proposals"])
-    if latest:
+    log = _latest(files["logs"])
+    latest_log = None
+    if log:
         try:
-            doc = _read_json(latest)
-            out["latest"]["proposals"] = {
-                "file": latest, "summary": _summarize(doc), "doc": doc,
-            }
-        except (OSError, ValueError) as exc:
-            out["latest"]["proposals"] = {"file": latest, "error": str(exc)}
-    latest = _latest(files["approvals"])
-    if latest:
-        try:
-            doc = _read_json(latest)
-            out["latest"]["approvals"] = {
-                "file": latest, "summary": _summarize(doc), "doc": doc,
-            }
-        except (OSError, ValueError) as exc:
-            out["latest"]["approvals"] = {"file": latest, "error": str(exc)}
-    latest = _latest(files["logs"])
-    if latest:
-        try:
-            records = _read_jsonl(latest)
-            out["latest"]["log"] = {
-                "file": latest,
+            records = _read_jsonl(log)
+            latest_log = {
+                "file": log,
                 "records": len(records),
                 "executed": sum(1 for r in records if "file_id" in r),
             }
         except (OSError, ValueError) as exc:
-            out["latest"]["log"] = {"file": latest, "error": str(exc)}
+            latest_log = {"file": log, "error": str(exc)}
+    return {
+        "status": "success",
+        "data_dir": get_data_dir(),
+        "files": files,
+        "latest": {
+            "proposals": _latest_doc(files["proposals"]),
+            "approvals": _latest_doc(files["approvals"]),
+            "log": latest_log,
+        },
+    }
+
+
+@router.get("/state")
+async def get_state() -> dict:
+    """Whole dashboard state in one call: file lists + latest docs."""
+    return await asyncio.to_thread(_build_state)
+
+
+def _open_batches(approvals: list[str], logs: list[list[dict]],
+                  board) -> list[dict]:
+    """Approved batches not finished yet, newest first. A run after the
+    approval uses it up, even when that run is undone later."""
+    root = Path(get_data_dir())
+    executed = board.executed_at(logs)
+    out = []
+    for name in sorted(approvals, reverse=True,
+                       key=lambda n: (root / n).stat().st_mtime):
+        try:
+            doc = _read_json(name)
+            source = doc.get("approval_source") or {}
+            proposals = str(source.get("proposals_file") or "")
+            wanted = board.approvals_at([doc])
+            if not proposals or not Path(_safe_path(proposals)).is_file():
+                continue
+        except (OSError, ValueError, AttributeError):
+            continue
+        waiting = [k for k, given in wanted.items()
+                   if k not in executed or executed[k] < given]
+        if waiting:
+            out.append({"proposals_file": proposals, "approvals_file": name,
+                        "files": len(wanted), "waiting": len(waiting),
+                        "approved_at": source.get("recorded_at")})
     return out
+
+
+def _build_board(file: str | None) -> dict:
+    tools_mod, err = _load_tools()
+    if tools_mod is None or tools_mod._CORE is None:
+        return {"status": "error", "error": err or tools_mod._CORE_ERROR}
+    files = _list_data_files()
+    chosen = file or _latest(files["proposals"])
+    logs = _read_all(files["logs"], _read_jsonl)
+    approvals = _read_all(files["approvals"], _read_json)
+    out: dict = {
+        "status": "success",
+        "data_dir": get_data_dir(),
+        "channel": tools_mod.drive_channel.channel_name(),
+        "activity": tools_mod.workspace.read_activity(),
+        "busy": _RUN_LOCK.locked(),
+        "file": chosen,
+        "proposals_files": files["proposals"],
+        "log_file": _latest(files["logs"]),
+        "generated_at": None, "source": None, "rows": [],
+        "counts": dict.fromkeys(tools_mod.board.STATUSES, 0),
+        "batches": _open_batches(files["approvals"], logs, tools_mod.board),
+        "undoable": 0,
+    }
+    if out["log_file"]:
+        with contextlib.suppress(OSError, ValueError):
+            out["undoable"] = len(tools_mod.board.active_records(
+                _read_jsonl(out["log_file"])))
+    if chosen:
+        doc = _read_json(chosen)
+        out.update(tools_mod.board.build_board(doc, approvals, logs))
+        out["generated_at"] = doc.get("generated_at")
+        out["source"] = doc.get("source")
+    return out
+
+
+@router.get("/board")
+async def get_board(file: str | None = None) -> dict:
+    """Everything the pane draws: one row per file with its status, the
+    approved batches waiting to run, and the live activity."""
+    try:
+        return await asyncio.to_thread(_build_board, file)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {"status": "error", "error": str(exc)}
 
 
 @router.get("/files")
@@ -356,7 +470,8 @@ async def get_verify(log: str) -> dict:
         log_path = _safe_path(log)
     except ValueError as exc:
         return {"status": "error", "error": str(exc)}
-    return _call_tool("organizer_verify", {"log_path": log_path})
+    return await asyncio.to_thread(
+        _call_tool, "organizer_verify", {"log_path": log_path})
 
 
 # ---------------------------------------------------------------- actions
@@ -368,22 +483,37 @@ async def post_approve(body: dict) -> dict:
 
     The pane must only call this after the user approved the exact
     items shown, in the pane. Unlisted entries stay unapproved.
+
+    With ``approvals_file`` the approval is recorded against the whole
+    proposals file. Without it, the approved entries become their own
+    batch: a proposals file holding only them and its approvals file,
+    which is what makes approving part of a scan runnable.
     """
     try:
         _refuse_credentials(body)
-        proposals_path = _safe_path(body["proposals_file"])
-        approvals_path = _safe_path(body["approvals_file"])
+        args = {
+            "proposals_path": _safe_path(body["proposals_file"]),
+            "approved_file_ids": body.get("approved_file_ids") or [],
+            "note": body.get("note", "approved in the Organizer pane"),
+        }
+        if body.get("approvals_file"):
+            args["approvals_path"] = _safe_path(body["approvals_file"])
+        else:
+            tools_mod, _err = _load_tools()
+            # Named so the proposals list keeps showing whole scans only.
+            stem = f"approved-batch-{tools_mod.workspace.stamp()}"
+            args["batch_proposals_path"] = _safe_path(f"{stem}.json")
+            args["approvals_path"] = _safe_path(f"{stem}-approvals.json")
     except (KeyError, ValueError) as exc:
         return {"status": "error", "error": str(exc)}
-    out = _call_tool("organizer_approve", {
-        "proposals_path": proposals_path,
-        "approvals_path": approvals_path,
-        "approved_file_ids": body.get("approved_file_ids") or [],
-        "note": body.get("note", "approved in the Organizer pane"),
-    })
+    out = await asyncio.to_thread(
+        _call_tool, "organizer_approve", args,
+        recorded_by="organizer_approve (user clicks in the Organizer pane)")
     if out.get("status") == "success":
+        out["proposals_file"] = os.path.basename(out["proposals_path"])
+        out["approvals_file"] = os.path.basename(out["approvals_path"])
         _broadcast("approvals.updated",
-                   {"approvals_file": body["approvals_file"],
+                   {"approvals_file": out["approvals_file"],
                     "approved_count": out.get("approved_count")})
     return out
 
@@ -393,16 +523,13 @@ async def post_plan(body: dict) -> dict:
     """Dry-run the approved plan: steps, refusals, skips. Zero writes."""
     try:
         _refuse_credentials(body)
-        proposals_path = _safe_path(body["proposals_file"])
-        approvals_path = _safe_path(body["approvals_file"])
+        args = {
+            "proposals_path": _safe_path(body["proposals_file"]),
+            "approvals_path": _safe_path(body["approvals_file"]),
+        }
     except (KeyError, ValueError) as exc:
         return {"status": "error", "error": str(exc)}
-    return _call_tool("organizer_execute", {
-        "proposals_path": proposals_path,
-        "approvals_path": approvals_path,
-        "log_path": (_safe_path(body["log_file"]) if body.get("log_file")
-                    else os.path.join(get_data_dir(), "execution-log.jsonl")),
-    })
+    return await asyncio.to_thread(_call_tool, "organizer_execute", args)
 
 
 @router.post("/execute")
@@ -417,17 +544,17 @@ async def post_execute(body: dict) -> dict:
         _refuse_credentials(body)
         proposals_path = _safe_path(body["proposals_file"])
         approvals_path = _safe_path(body["approvals_file"])
-        log_path = (_safe_path(body["log_file"]) if body.get("log_file")
-                    else os.path.join(get_data_dir(), "execution-log.jsonl"))
+        log_path = _safe_path(body.get("log_file") or "execution-log.jsonl")
+        do_execute = _execute_flag(body)
     except (KeyError, ValueError) as exc:
         return {"status": "error", "error": str(exc)}
-    out = _call_tool("organizer_execute", {
+    out = await _call_writer("organizer_execute", {
         "proposals_path": proposals_path,
         "approvals_path": approvals_path,
         "log_path": log_path,
-        "execute": bool(body.get("execute", False)),
+        "execute": do_execute,
     })
-    if out.get("status") == "success" and out.get("mode") == "executed":
+    if out.get("mode") == "executed":
         _broadcast("execution.updated",
                    {"log_path": log_path,
                     "executed": len(out.get("executed", []))})
@@ -444,13 +571,14 @@ async def post_rollback(body: dict) -> dict:
     try:
         _refuse_credentials(body)
         log_path = _safe_path(body["log_file"])
+        do_execute = _execute_flag(body)
     except (KeyError, ValueError) as exc:
         return {"status": "error", "error": str(exc)}
-    out = _call_tool("organizer_rollback", {
+    out = await _call_writer("organizer_rollback", {
         "log_path": log_path,
-        "execute": bool(body.get("execute", False)),
+        "execute": do_execute,
     })
-    if out.get("status") == "success" and out.get("mode") == "executed":
+    if out.get("mode") == "executed":
         _broadcast("rollback.updated",
                    {"log_path": log_path,
                     "restored": len(out.get("restored", []))})
@@ -460,30 +588,60 @@ async def post_rollback(body: dict) -> dict:
 # ---------------------------------------------------------------- live feed
 
 
+# How often the socket looks for changed files.
+_WATCH_SECONDS = 1.5
+
+
+def _data_signature() -> tuple:
+    """Changes whenever a file in the data directory does."""
+    try:
+        with os.scandir(get_data_dir()) as entries:
+            return tuple(sorted(
+                (e.name, e.stat().st_mtime_ns, e.stat().st_size)
+                for e in entries
+                if e.is_file() and not e.name.startswith(".")))
+    except OSError:
+        return ()
+
+
 @router.websocket("/events")
-async def events(websocket) -> None:
-    """Live feed for the pane: a state snapshot on connect, then a
-    fresh snapshot whenever the pane asks (``{"refresh": true}``).
+async def events(websocket: WebSocket) -> None:
+    """Live feed for the pane: a state snapshot on connect, on request
+    (``{"refresh": true}``), and whenever a data file changes.
 
     The socket is an accelerator over polling, never a replacement —
     it is a no-op on OAuth remotes, so the pane polls every 5 s
     either way.
     """
-    await websocket.accept()
-    try:
+
+    async def send_state() -> None:
         await websocket.send_text(json.dumps(
             {"type": "state", "state": await get_state()}))
+
+    await websocket.accept()
+    receiving = None
+    try:
+        signature = await asyncio.to_thread(_data_signature)
+        await send_state()
+        receiving = asyncio.ensure_future(websocket.receive_text())
         while True:
-            try:
-                raw = await websocket.receive_text()
-            except Exception:
-                return  # client disconnected (or test fake is done)
-            try:
-                msg = json.loads(raw)
-            except ValueError:
+            done, _ = await asyncio.wait({receiving}, timeout=_WATCH_SECONDS)
+            if done:
+                raw = receiving.result()  # raises when the client left
+                receiving = asyncio.ensure_future(websocket.receive_text())
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("refresh"):
+                    await send_state()
                 continue
-            if isinstance(msg, dict) and msg.get("refresh"):
-                await websocket.send_text(json.dumps(
-                    {"type": "state", "state": await get_state()}))
-    except Exception:
+            current = await asyncio.to_thread(_data_signature)
+            if current != signature:
+                signature = current
+                await send_state()
+    except Exception:  # noqa: BLE001 - the client disconnected
         return
+    finally:
+        if receiving is not None:
+            receiving.cancel()

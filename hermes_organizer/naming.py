@@ -1,8 +1,9 @@
 """Proposed filename + target folder builder (proposals only, v0.1).
 
 Format: YYYY-MM-DD_<Subcategory>_<Topic>.<ext>
-- Date: first date found in OCR text (MM/DD/YYYY, YYYY-MM-DD, "Oct 12, 2026"),
-  else the file's modified time.
+- Date: first document date found in OCR text (MM/DD/YYYY, YYYY-MM-DD,
+  "Oct 12, 2026"), skipping birth and expiry dates, else the file's
+  modified time.
 - Topic: the strongest matched keyword, else the first meaningful OCR words,
   sanitized to [A-Za-z0-9_-], max 24 chars. Never invents a vendor name.
   v0.6.1: descriptive words (garment / print / colour / material) are
@@ -48,33 +49,106 @@ _STOPWORDS = {
 _ACRONYMS = {"BTC", "ETH", "USD", "EUR", "IRS", "EIN", "NDA", "API", "LLC", "INC", "SSN"}
 
 
-# Dates preceded (within ~30 chars) by one of these are DOB/expiry dates,
-# not the document date — skip them when picking the file date.
-_SKIP_DATE_MARKERS = (
-    "date of birth", "dob", "expires", "expiration", "valid thru", "valid through",
+# Birth and expiry labels: a date carrying one of these is not the
+# document's date. Compared with spaces and punctuation removed and OCR
+# look-alikes folded ("DATE OF B1RTH", "DATEOFBIRTH" and "Date of birth"
+# are one label), so every label here must be long enough to be
+# unmistakable once squeezed.
+_SKIP_LABELS = (
+    # English
+    "date of birth", "birth date", "expires", "expiration", "expiry",
+    "valid thru", "valid through", "valid until", "valid to", "good thru",
+    "good through", "best before",
+    # Spanish, Portuguese
+    "fecha de nacimiento", "nacimiento", "vencimiento", "caducidad",
+    "valido hasta", "valida hasta", "data de nascimento", "nascimento",
+    "validade", "valido ate",
+    # French, Italian
+    "date de naissance", "naissance", "date d expiration",
+    "valable jusqu", "data di nascita", "scadenza", "valido fino",
+    # German, Dutch
+    "geburtsdatum", "geburtstag", "gultig bis", "gueltig bis",
+    "ablaufdatum", "geboortedatum", "geldig tot",
 )
+# Short labels are ordinary fragments of other words ("newborn",
+# "expense"), so they count only as whole words.
+_SKIP_SHORT_LABELS = re.compile(
+    r"(?<!\w)(?:d[\s./]?[o0][\s./]?b|born|exp|vence|geboren)(?!\w)", re.I
+)
+_LABEL_WINDOW = 30
+_OCR_FOLD = str.maketrans({
+    "0": "o", "1": "i", "|": "i", "!": "i", "5": "s", "l": "i",
+    "á": "a", "à": "a", "â": "a", "ã": "a", "é": "e", "è": "e",
+    "ê": "e", "í": "i", "ì": "i", "ó": "o", "ò": "o", "õ": "o",
+    "ú": "u", "ü": "u", "ù": "u", "ç": "c",
+})
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.lower().translate(_OCR_FOLD))
+
+
+_SQUEEZED_LABELS = tuple(_squeeze(label) for label in _SKIP_LABELS)
+
+
+def _has_skip_label(text: str) -> bool:
+    squeezed = _squeeze(text)
+    return (any(label in squeezed for label in _SQUEEZED_LABELS)
+            or _SKIP_SHORT_LABELS.search(text) is not None)
+
+
+def _to_date(pattern: int, m: re.Match) -> datetime | None:
+    """A match as a date; None when it is not a real or plausible one."""
+    try:
+        if pattern == 0:  # YYYY-MM-DD
+            found = datetime(int(m[1]), int(m[2]), int(m[3]))
+        elif pattern == 1:  # MM/DD/YYYY, or DD/MM/YYYY when it must be
+            first, second, year = int(m[1]), int(m[2]), int(m[3])
+            month, day = (second, first) if first > 12 else (first, second)
+            found = datetime(year, month, day)
+        else:  # "Oct 12, 2026"
+            month = _MONTHS[m[1].lower()[:3]]
+            found = datetime(int(m[3]), month, int(m[2]))
+    except ValueError:
+        return None
+    # A misread digit gives years like 1026 or 9026. A document is not
+    # dated before 1900 or more than a year ahead.
+    return found if 1900 <= found.year <= datetime.now().year + 1 else None
 
 
 def extract_date(text: str, fallback: datetime | None = None) -> datetime:
-    # Collect ALL dates from all patterns with their positions, earliest first.
-    candidates: list[tuple[int, int, re.Match]] = []
-    for idx, pat in enumerate(_DATE_PATTERNS):
-        for m in pat.finditer(text):
-            candidates.append((m.start(), idx, m))
-    candidates.sort(key=lambda c: c[0])
-    for start, idx, m in candidates:
-        before = text[max(0, start - 30):start].lower()
-        if any(marker in before for marker in _SKIP_DATE_MARKERS):
+    """The document's own date: the first one not labelled as a birth or
+    expiry date, else ``fallback`` (the file's modified time), else today.
+
+    A label belongs to the date it introduces: "DOB 01/15/1990 Issued
+    03/02/2026" is dated 2026. A label right after a date counts too,
+    unless another date follows it (then it introduces that one).
+    """
+    found: list[tuple[int, int, int, re.Match]] = []
+    for idx, pattern in enumerate(_DATE_PATTERNS):
+        for m in pattern.finditer(text):
+            found.append((m.start(), m.end(), idx, m))
+    found.sort(key=lambda c: c[0])
+    spent = 0  # text up to here belongs to an earlier date
+    for i, (start, end, idx, m) in enumerate(found):
+        before = text[max(spent, start - _LABEL_WINDOW, 0):start]
+        spent = end
+        # "EXP 12/2029 paid 03/02/2026": the label is spent on 12/2029.
+        before = re.split(r"\d{1,2}[/-]\d{2,4}", before)[-1]
+        if _has_skip_label(before):
             continue
-        try:
-            if idx == 0:  # YYYY-MM-DD
-                return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            if idx == 1:  # MM/DD/YYYY
-                return datetime(int(m.group(3)), int(m.group(1)), int(m.group(2)))
-            month = _MONTHS[m.group(1).lower()[:3]]  # "Oct 12, 2026"
-            return datetime(int(m.group(3)), month, int(m.group(2)))
-        except ValueError:
-            continue
+        next_start = found[i + 1][0] if i + 1 < len(found) else None
+        if (next_start is None or next_start > end + 2 * _LABEL_WINDOW
+                or "\n" in text[end:next_start]):
+            # Only text on the same line can be a trailing label, and one
+            # ending in a colon introduces what comes after it.
+            after = re.match(r"([^\n;:]*)(:?)", text[end:end + _LABEL_WINDOW])
+            if not after[2] and _has_skip_label(after[1]):
+                spent = end + after.end(1)
+                continue
+        date = _to_date(idx, m)
+        if date is not None:
+            return date
     return fallback or datetime.now()
 
 

@@ -1,4 +1,4 @@
-"""Visual HTML report for Hermes Organizer v0.2 (stdlib only, no new deps).
+"""Visual HTML report (stdlib only).
 
 `render_html(reports, image_lookup)` turns one or more scan JSON payloads
 (the dicts run_scan.py writes) into a self-contained HTML page: inline CSS,
@@ -17,7 +17,6 @@ import html
 import json
 import mimetypes
 import os
-import sys
 
 MAX_THUMBNAIL_BYTES = 1_000_000
 OCR_EXCERPT_CHARS = 300
@@ -49,6 +48,7 @@ h1 { font-size: 22px; margin: 0 0 4px; }
 .badge { display: inline-block; background: #5b21b6; color: #fff; border-radius: 4px;
   padding: 2px 8px; font-size: 12px; margin-left: 8px; }
 .badge.vision { background: #0f766e; }
+.badge.missed { background: #92400e; }
 .propose { font-family: monospace; font-size: 13px; margin: 8px 0; word-break: break-all; }
 .ocr { color: #9aa0a6; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 """
@@ -115,8 +115,12 @@ def _card(result: dict, image_lookup: dict[str, str]) -> str:
     parts.append('<div class="body">')
     dup_badge = (f'<span class="badge">Duplicate of {esc(str(duplicate_of))}</span>'
                  if duplicate_of else "")
-    vision_badge = ('<span class="badge vision">Gemini vision used</span>'
+    vision_badge = ('<span class="badge vision">Vision used</span>'
                     if result.get("vision_used") else "")
+    if result.get("vision_skipped"):
+        why = ("daily allowance spent"
+               if result["vision_skipped"] == "daily-limit" else "failed")
+        vision_badge = f'<span class="badge missed">No vision look: {why}</span>'
     parts.append(f'<div class="name">{esc(name)}{dup_badge}{vision_badge}</div>')
 
     colour = "green" if confidence >= 0.60 else "amber"
@@ -182,7 +186,7 @@ def render_html(reports: list[dict], image_lookup: dict[str, str]) -> str:
 <div class="summary">Sources: {esc("; ".join(sources))}<br>
 Scanned: <b>{total}</b> &middot; Classified: <b>{classified}</b> &middot;
 Flagged for review: <b>{flagged}</b> &middot; Duplicates: <b>{duplicates}</b> &middot;
-Gemini vision used: <b>{vision_used}</b><br>
+Vision used: <b>{vision_used}</b><br>
 Read-only: proposals only — nothing was renamed, moved, or deleted.</div>
 {cards}
 </body>
@@ -192,7 +196,7 @@ Read-only: proposals only — nothing was renamed, moved, or deleted.</div>
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Hermes Organizer v0.2 — render scan JSON(s) as one HTML report")
+        description="Hermes Organizer — render scan JSON(s) as one HTML report")
     ap.add_argument("--report", action="append", required=True,
                     help="Scan JSON payload (repeatable)")
     ap.add_argument("--image-dir", action="append", default=[],

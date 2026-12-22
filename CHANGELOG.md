@@ -1,0 +1,59 @@
+# Changelog
+
+## 0.2.0
+
+**v0.1.2 did not work when installed.** Hermes installs only the plugin's folder, and the core lived outside it, so every tool answered "core package not found". Hermes's validator did not catch it. This version ships the core inside the plugin.
+
+### New
+
+- **Google Drive through Hermes's own sign-in** (`hermes auth add hermes-organizer:google-drive`). Hermes keeps the token; the plugin never sees it. The local command-line channel still works.
+- **Rebuilt Desktop pane.** What needs you, what is approved, what is done and what needs a look, with live progress while a scan or run is going. Checked in the real Desktop app.
+- **Approve part of a scan.** Tick the files you want; they run as their own batch. Before, approving 3 of 10 made the run refuse.
+- **MCP server** (`run_mcp.py`) with the same seven tools and gates.
+- **Scheduled scans** for new files only: an Automation Blueprint in Hermes, `--watch` on the command line. They propose and never move anything.
+- **Demo Drive**: try the whole loop with no Google account.
+- Scanned PDFs in local folders get a vision look at their first page.
+
+### Fixed
+
+- The pane could not approve anything until an approvals file already existed, and jumped back to the newest scan every 5 seconds.
+- The pane's live socket was refused by the real gateway.
+- A long run blocked the whole gateway while it worked.
+- The three skills and the `vision_provider` setting were never registered with Hermes.
+- A file name containing slashes or `..` could write its working copy outside the download folder.
+- A scan where no file could be read reported success with 0 files.
+- Undoing twice wrote to Drive twice. An undo that timed out was not checked. A file Drive could not read was reported as missing.
+- Two files headed for the same name were caught only after the first had moved.
+- One missing file stopped verification of all the others.
+- The preview left out most of the folders it would create.
+- Folder names like "Authors" were refused as credentials. Keys inside lists and text now are refused.
+- "DOB 01/15/1990 Issued 03/02/2026" skipped both dates. Labels in other languages, after the date, or garbled by OCR are now recognized.
+- `taxonomy_rules.json` was missing keywords in 11 of 15 categories. It is now generated.
+- The test suite failed on a fresh clone.
+
+### Changed
+
+- When the vision provider's daily allowance runs out mid-scan, the scan stops calling it, finishes on OCR, and says how many files missed their second look.
+- Needs Hermes 0.22.3 or newer, for the Google sign-in.
+- Vision keys are read through Hermes's secret scope.
+- Tools send the agent a short excerpt of the text read from each image. The report file keeps all of it.
+- An undo uses up the approval: the pane asks again before moving that file.
+
+The 0.60 threshold, the scoring, the category rules and the approval gates are unchanged.
+
+## 0.1.2
+
+- A single-use write token per call replaces the shared write flag.
+- Approve-all removed.
+- Every Drive listing follows all pages.
+- Vision keys became optional.
+
+## 0.1.1
+
+- Desktop pane. Proposed names avoid names already in the destination folder.
+
+## 0.1.0
+
+- First public release.
+
+Earlier build notes: [docs/HISTORY.md](docs/HISTORY.md).

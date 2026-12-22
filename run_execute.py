@@ -58,7 +58,7 @@ def _print_plan(planned: dict) -> None:
             f"  rename+move: {step['original_name']!r} -> "
             f"{step['proposed_filename']!r} in {step['target_folder_path']}"
         )
-    for folder in planned["folders_to_create"]:
+    for folder in planned["new_folders"]:
         print(f"  create folder: {folder}")
     for item in planned["skipped"]:
         print(f"  skip: {item['original_name']!r} ({item['reason']})")

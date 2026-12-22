@@ -25,10 +25,12 @@ never be approved and the executor reports them as skipped.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
-import os
 from datetime import datetime, timezone
+
+from .workspace import write_json
 
 PROPOSALS_VERSION = 1
 
@@ -75,10 +77,75 @@ def build_proposals(results, source: str = "") -> dict:
 def write_proposals(results, path: str, source: str = "") -> dict:
     """Write the proposals file for a scan. Returns the document."""
     doc = build_proposals(results, source=source)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2)
+    write_json(path, doc)
     return doc
+
+
+def approvable_ids(doc: dict, file_ids) -> set[str]:
+    """Check that every ID names a proposal that can be approved.
+
+    Raises ValueError for an unknown ID or a human-review entry: an
+    approval is for an exact proposal, never a guess at one.
+    """
+    by_id = {e["file_id"]: e for e in doc["proposals"]}
+    wanted = set(file_ids)
+    if not wanted:
+        raise ValueError(
+            "Nothing to approve: pass the exact file IDs the user approved."
+        )
+    for file_id in sorted(wanted):
+        entry = by_id.get(file_id)
+        if entry is None:
+            raise ValueError(
+                f"approval for unknown file ID {file_id!r}: it is not in "
+                "the proposals file"
+            )
+        if entry.get("proposed_filename") is None:
+            raise ValueError(
+                f"{entry.get('original_name', file_id)!r} has no proposal "
+                "(human review) and can never be approved"
+            )
+    return wanted
+
+
+def subset_proposals(doc: dict, file_ids) -> dict:
+    """A proposals document holding only these files, unchanged.
+
+    A run needs every proposal in its file approved, so approving part of
+    a scan means running a smaller file. The entries (and so their
+    hashes) are copied as they are.
+    """
+    wanted = approvable_ids(doc, file_ids)
+    out = {k: v for k, v in doc.items() if k != "proposals"}
+    out["proposals"] = [copy.deepcopy(e) for e in doc["proposals"]
+                        if e["file_id"] in wanted]
+    return out
+
+
+def build_approvals(doc: dict, file_ids, *, recorded_by: str,
+                    note: str = "", proposals_file: str = "") -> dict:
+    """An approvals document for exactly these files, with provenance.
+
+    Call this only with IDs the owner approved. Every other entry stays
+    ``approved: false``.
+    """
+    wanted = approvable_ids(doc, file_ids)
+    out = copy.deepcopy(doc)
+    items = []
+    for entry in out["proposals"]:
+        entry["approved"] = entry["file_id"] in wanted
+        if entry["approved"]:
+            items.append(f"{entry['original_name']} -> "
+                         f"{entry['target_folder_path']}"
+                         f"{entry['proposed_filename']}")
+    out["approval_source"] = {
+        "recorded_by": recorded_by,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "note": note,
+        "proposals_file": proposals_file,
+        "items": items,
+    }
+    return out
 
 
 def load_proposals(path: str) -> dict:

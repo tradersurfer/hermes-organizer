@@ -1,4 +1,4 @@
-"""Hermes Organizer plugin — demo flow (v0.1.0).
+"""Hermes Organizer plugin — demo flow.
 
 Runs the whole loop against MOCK samples only:
   scan -> propose -> approve -> dry-run execute -> execute -> verify
@@ -18,20 +18,17 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 
-PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO_ROOT = os.path.dirname(PLUGIN_DIR)
-MOCK_DIR = os.path.join(REPO_ROOT, "mock_samples")
-sys.path.insert(0, REPO_ROOT)
+DEMO_DIR = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_DIR = os.path.dirname(DEMO_DIR)
 
 
-def _load_tools():
-    """Load the plugin package (the dir name has a hyphen, so plain
-    import does not work) and return its tools module."""
+def load_tools():
+    """Load the plugin package by path (its folder name has a hyphen) and
+    return its tools module. Works from a checkout and from an install."""
     spec = importlib.util.spec_from_file_location(
         "hermes_plugin",
         os.path.join(PLUGIN_DIR, "__init__.py"),
@@ -40,73 +37,15 @@ def _load_tools():
     pkg = importlib.util.module_from_spec(spec)
     sys.modules["hermes_plugin"] = pkg
     spec.loader.exec_module(pkg)
-    import hermes_plugin.tools as tools
-
-    return tools
+    return importlib.import_module("hermes_plugin.tools")
 
 
-FOLDER_MIME = "application/vnd.google-apps.folder"
-
-
-class DemoDrive:
-    """In-memory Drive. Write calls are files update/create — counted,
-    so the demo can prove the dry-run made zero of them."""
-
-    def __init__(self, files):
-        self.state = {f["id"]: dict(f) for f in files}
-        self.writes: list[tuple] = []
-        self._next = 100
-
-    def fake_run(self, args):
-        method = args[1]
-        params = (json.loads(args[args.index("--params") + 1])
-                  if "--params" in args else {})
-        body = (json.loads(args[args.index("--json") + 1])
-                if "--json" in args else {})
-        if method in ("create", "update"):
-            self.writes.append((method, params, body))
-        if method == "get":
-            f = self.state.get(params["fileId"])
-            if f is None:
-                raise RuntimeError("404 Not Found")
-            return dict(f)
-        if method == "list":
-            q = params["q"]
-            parent = re.search(r"'([^']+)' in parents", q).group(1)
-            name_m = re.search(r"name = '([^']*)'", q)
-            mime_m = re.search(r"mimeType = '([^']*)'", q)
-            out = []
-            for f in self.state.values():
-                if parent not in f.get("parents", []):
-                    continue
-                if name_m and f["name"] != name_m.group(1):
-                    continue
-                if mime_m and f.get("mimeType") != mime_m.group(1):
-                    continue
-                out.append({k: f[k] for k in
-                            ("id", "name", "mimeType", "parents") if k in f})
-            return {"files": out}
-        if method == "create":
-            new_id = f"demo-folder-{self._next}"
-            self._next += 1
-            self.state[new_id] = {
-                "id": new_id, "name": body["name"],
-                "mimeType": FOLDER_MIME, "parents": body["parents"],
-            }
-            return {"id": new_id}
-        if method == "update":
-            f = self.state[params["fileId"]]
-            if "name" in body:
-                f["name"] = body["name"]
-            if "addParents" in params:
-                for p in params["addParents"].split(","):
-                    if p not in f["parents"]:
-                        f["parents"].append(p)
-            if "removeParents" in params:
-                f["parents"] = [p for p in f["parents"]
-                                if p not in params["removeParents"].split(",")]
-            return dict(f)
-        raise AssertionError(f"unexpected method {method}")
+def make_samples(folder):
+    """Generate the 10 mock images into ``folder``; returns their names."""
+    subprocess.run(
+        [sys.executable, os.path.join(DEMO_DIR, "generate_mock_samples.py"),
+         folder], check=True, stdout=subprocess.DEVNULL)
+    return sorted(f for f in os.listdir(folder) if f.endswith(".png"))
 
 
 def _call(tools, fn_name, args):
@@ -119,25 +58,23 @@ def _call(tools, fn_name, args):
 
 
 def main() -> int:
-    tools = _load_tools()
-    from hermes_organizer.execution import DriveWriter  # noqa: E402
+    tools = load_tools()
+    execution = tools._execution
+    demo_drive = importlib.import_module(
+        execution.__name__.rpartition(".")[0] + ".demo_drive")
+    DriveWriter = execution.DriveWriter
 
     tmp = tempfile.mkdtemp(prefix="hermes-organizer-demo-")
     print("HERMES ORGANIZER PLUGIN — demo flow (mock samples only)")
     print(f"work dir: {tmp}")
 
-    mocks = sorted(f for f in os.listdir(MOCK_DIR) if f.endswith(".png"))
-    if not mocks:
-        subprocess.run(
-            [sys.executable, os.path.join(MOCK_DIR, "generate_mock_samples.py")],
-            check=True,
-        )
-        mocks = sorted(f for f in os.listdir(MOCK_DIR) if f.endswith(".png"))
+    mock_dir = os.path.join(tmp, "mocks")
+    mocks = make_samples(mock_dir)
     print(f"[0] mock samples: {len(mocks)}")
 
     # [1] scan (local folder, OCR only — vision off, no credentials)
     scan = _call(tools, "organizer_scan", {
-        "folder": MOCK_DIR,
+        "folder": mock_dir,
         "vision": "off",
         "report_path": os.path.join(tmp, "scan.json"),
     })
@@ -168,14 +105,14 @@ def main() -> int:
     print(f"[3] APPROVE (demo fixture): {approved['approved_count']} of "
           f"{approved['total_entries']} entries")
 
-    # Fake Drive seeded from the scan: every mock file lives in demo-src.
+    # Demo Drive seeded from the scan: every mock file lives in demo-src.
     files = [{
         "id": e["file_id"], "name": e["original_name"],
         "mimeType": "image/png", "parents": ["demo-src"],
     } for e in proposals_doc["proposals"]]
-    fake = DemoDrive(files)
+    fake = demo_drive.DemoDrive(files)
     real_run = DriveWriter._run
-    DriveWriter._run = fake.fake_run
+    DriveWriter._run = lambda self, args: fake.run(args)
     try:
         # [4] dry-run execute — zero writes, plan matches the approval
         planned = _call(tools, "organizer_execute", {
@@ -189,10 +126,10 @@ def main() -> int:
         assert fake.writes == [], f"dry-run wrote: {fake.writes}"
         print(f"[4] DRY-RUN: {len(planned['steps'])} steps, "
               f"{len(planned['skipped'])} skipped, "
-              f"{len(planned['folders_to_create'])} folders to create, "
+              f"{len(planned['new_folders'])} new folders, "
               "0 writes")
 
-        # [5] execute for real (against the fake only)
+        # [5] execute for real (against the demo Drive only)
         report = _call(tools, "organizer_execute", {
             "proposals_path": os.path.join(tmp, "proposals.json"),
             "approvals_path": os.path.join(tmp, "approvals.json"),
@@ -228,7 +165,7 @@ def main() -> int:
         # [8] HTML report
         rendered = _call(tools, "organizer_report", {
             "scan_report": os.path.join(tmp, "scan.json"),
-            "image_dir": MOCK_DIR,
+            "image_dir": mock_dir,
             "out_path": os.path.join(tmp, "report.html"),
         })
         print(f"[8] REPORT: {rendered['files']} files -> "

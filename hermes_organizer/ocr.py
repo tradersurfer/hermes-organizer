@@ -41,6 +41,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from .credentials import get_credential, in_hermes
 from .prompts import VISION_PROMPT
 
 SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -214,8 +215,8 @@ class VisionBridge:
             # caller passes one explicitly; env vars are the normal path.
             # With no env token, the stored custom.cloudflare connector
             # credential resolves per request via the authd surrogate.
-            self.api_token = api_key or os.environ.get("CLOUDFLARE_API_TOKEN")
-            self.account_id = os.environ.get(
+            self.api_token = api_key or get_credential("CLOUDFLARE_API_TOKEN")
+            self.account_id = get_credential(
                 "CLOUDFLARE_ACCOUNT_ID"
             ) or _read_account_id_file()
             self.model = (
@@ -229,8 +230,8 @@ class VisionBridge:
         else:
             self.api_key = (
                 api_key
-                or os.environ.get("GEMINI_API_KEY")
-                or os.environ.get("VISION_API_KEY")
+                or get_credential("GEMINI_API_KEY")
+                or get_credential("VISION_API_KEY")
             )
             self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
             self.engine_label = self.model
@@ -254,7 +255,11 @@ class VisionBridge:
         unreachable, connector not connected). The returned URL contains an
         hsurr: surrogate, never the real key — never log or print it.
         A fresh surrogate is fetched per call; surrogates may be single-use.
+        Local development only: inside Hermes, keys come from its secret
+        scope and no other credential store is consulted.
         """
+        if in_hermes():
+            return None
         try:
             if _DYNAMIC_CREDENTIALS_PATH not in sys.path:
                 sys.path.insert(0, _DYNAMIC_CREDENTIALS_PATH)
@@ -282,6 +287,8 @@ class VisionBridge:
 
     def _vault_token_ready(self) -> bool:
         """Probe once whether the stored custom.cloudflare token resolves."""
+        if in_hermes():
+            return False
         if not self._vault_checked:
             self._vault_checked = True
             try:
@@ -702,6 +709,23 @@ class VisionBridge:
             return ""
         texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict)]
         return "\n".join(t for t in texts if t)
+
+
+def render_pdf_page(path: str) -> str | None:
+    """First page of a PDF as a temporary PNG, for a vision look at a
+    scanned document. None when it cannot be rendered (pdf2image and
+    poppler are optional). The caller removes the file.
+    """
+    try:
+        from pdf2image import convert_from_path  # type: ignore
+
+        page = convert_from_path(path, first_page=1, last_page=1, dpi=150)[0]
+    except Exception:  # noqa: BLE001 - optional dependency, or a bad PDF
+        return None
+    fd, tmp_path = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    page.save(tmp_path)
+    return tmp_path
 
 
 def extract_text(path: str, ocr: LocalOcr | None = None) -> OcrResult:

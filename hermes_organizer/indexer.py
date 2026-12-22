@@ -1,10 +1,10 @@
-"""Read-only indexer for Hermes Organizer v0.1.
+"""Read-only indexer.
 
 Two sources:
-- DriveIndexer: lists files via the connected Google Drive account using the
-  hatch_gws_cli (Drive API v3). READ-ONLY: only `files list` / `files get`.
-  Token-bucket rate limiter, default 1 req/sec (handoff cap: 100 req/min).
-- LocalIndexer: walks a local folder (used for the sample + mock runs).
+- DriveIndexer: lists files in the connected Google Drive account through
+  drive_channel. READ-ONLY: only `files list` / `files get`.
+  Rate limiter, default 1 req/sec (handoff cap: 100 req/min).
+- list_local_images: walks a local folder (sample and mock runs).
 
 No write calls exist in this module.
 """
@@ -13,11 +13,10 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import time
 from dataclasses import dataclass, field
 
-DRIVE_CLI = "/opt/hatch/bin/hatch_gws_cli"
+from . import drive_channel
 
 # Drive API v3 files.list accepts pageSize up to 1000.
 DRIVE_LIST_MAX_PAGE_SIZE = 1000
@@ -117,13 +116,7 @@ class DriveIndexer:
 
     def _run(self, args: list[str]) -> dict:
         self.limiter.wait()
-        proc = subprocess.run(
-            [DRIVE_CLI, "drive"] + args,
-            capture_output=True, text=True, timeout=120,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"Drive CLI failed: {proc.stderr.strip()[:300]}")
-        return json.loads(proc.stdout)
+        return drive_channel.call(args)
 
     def list_images(self, page_size: int = DRIVE_LIST_MAX_PAGE_SIZE,
                     limit: int | None = None) -> list[DriveFile]:
@@ -208,16 +201,7 @@ class DriveIndexer:
     def download(self, file_id: str, dest_path: str) -> str:
         """Download a working copy for OCR. The Drive original is untouched."""
         self.limiter.wait()
-        os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
-        proc = subprocess.run(
-            [DRIVE_CLI, "drive", "files", "get", "--params",
-             json.dumps({"fileId": file_id, "alt": "media"}),
-             "--output", dest_path],
-            capture_output=True, text=True, timeout=300,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"Drive download failed: {proc.stderr.strip()[:300]}")
-        return dest_path
+        return drive_channel.download(file_id, dest_path)
 
     @staticmethod
     def _to_file(raw: dict) -> DriveFile:
@@ -232,21 +216,26 @@ class DriveIndexer:
         )
 
 
+_LOCAL_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".pdf": "application/pdf",
+}
+
+
 def list_local_images(folder: str) -> list[DriveFile]:
-    """Local-folder indexer for sample/mock runs."""
-    exts = {".png", ".jpg", ".jpeg", ".webp", ".pdf"}
+    """Images and PDFs directly inside a local folder."""
     out: list[DriveFile] = []
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             continue
-        if os.path.splitext(name)[1].lower() not in exts:
+        if os.path.splitext(name)[1].lower() not in _LOCAL_MIME:
             continue
         st = os.stat(path)
         out.append(DriveFile(
             file_id=path,
             name=name,
-            mime_type="image/png" if name.lower().endswith(".png") else "image/jpeg",
+            mime_type=_LOCAL_MIME[os.path.splitext(name)[1].lower()],
             modified_time=time.strftime(
                 "%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)),
             size_bytes=st.st_size,

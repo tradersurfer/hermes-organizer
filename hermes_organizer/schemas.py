@@ -1,4 +1,4 @@
-"""Pydantic schemas for Hermes Organizer v0.1.
+"""Pydantic schemas.
 
 Every classification result is validated against these models before it is
 written to a report or the audit log. Structured output, no free-form guesses.
@@ -50,6 +50,10 @@ class OrganizerResult(BaseModel):
     )
     vision_used: bool = Field(
         default=False,
-        description="True when the Gemini vision bridge improved this result (v0.3); False for OCR-only results",
+        description="True when the vision model improved this result; False for OCR-only results",
     )
-    action: str = Field(default="propose", description="v0.1 is always 'propose'; never 'execute'")
+    vision_skipped: str | None = Field(
+        default=None,
+        description="Why this file wanted a vision second opinion and did not get one (e.g. 'daily-limit', 'error'); None otherwise",
+    )
+    action: str = Field(default="propose", description="Always 'propose'; a scan never executes")

@@ -27,16 +27,11 @@ Gates — execution refuses unless ALL hold:
      in the codebase, or in any test helper. Rollback restores names
      and parents; it never removes a file.
 
-Drive writes go through the same hatch_gws_cli channel as the
-indexer (``drive files update`` for rename+move in one call,
-``drive files create`` for missing target folders). The connector
-doc documents these as normal approval-gated operations, and the
-CLI exposes them — but the connected token's OAuth scope cannot be
-confirmed read-only (no scope field in status/about, and token
-introspection is out of bounds). A 403 from Drive is therefore
-treated as a clean refusal: WriteScopeError telling the user to
-reconnect Drive with write scope. The first live execute is the
-scope test; nothing here assumes it will succeed.
+Drive calls go through drive_channel: the local CLI in development, or
+Hermes's own Google sign-in when installed as a plugin. The token's
+write scope cannot be checked up front, so a 403 on a write is a clean
+refusal: WriteScopeError tells the user to reconnect Drive with write
+access.
 
 Every executed change is appended to a JSONL execution log
 (write-through, one record per change, before moving to the next
@@ -48,16 +43,25 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import drive_channel
+from .errors import (  # noqa: F401 - re-exported, callers import them here
+    DriveAuthError,
+    DriveCliError,
+    DriveTimeoutError,
+    ExecutionDisabled,
+    ExecutionError,
+    GateRefused,
+    WriteScopeError,
+    is_not_found,
+)
 from .indexer import (
-    DRIVE_CLI,
     DRIVE_LIST_MAX_PAGE_SIZE,
     DriveIndexer,
     RateLimiter,
+    _escape_query_value,
     _fetch_all_pages,
 )
 from .proposals import match_approvals, proposal_hash
@@ -130,49 +134,11 @@ def _require_write_token(token: object) -> WriteToken:
 DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
 
 
-class ExecutionError(RuntimeError):
-    """Base class for execution failures."""
-
-
-class GateRefused(ExecutionError):
-    """A safety gate refused the run. Nothing was written."""
-
-
-# Backwards-compatible name for the v0.1 stub's exception.
-ExecutionDisabled = GateRefused
-
-
-class WriteScopeError(ExecutionError):
-    """Drive refused the write (HTTP 403): the connected Drive token
-    has no write scope. Reconnect Google Drive with write access."""
-
-
-class DriveTimeoutError(ExecutionError):
-    """A Drive write call timed out (120s). The request may still
-    have applied server-side — the caller must re-fetch the file and
-    compare live state before deciding anything. Never assume a
-    timeout means 'not applied'."""
-
-
-class DriveCliError(RuntimeError):
-    """hatch_gws_cli failed; carries the raw stderr for inspection."""
-
-    def __init__(self, message: str, stderr: str = "") -> None:
-        super().__init__(message)
-        self.stderr = stderr
-
-
-def _escape_query_value(value: str) -> str:
-    """Escape a value for a Drive search query string literal."""
-    return value.replace("\\", "\\\\").replace("'", "\\'")
-
-
 @dataclass
 class DriveWriter:
-    """Drive write channel via hatch_gws_cli.
+    """The Drive write channel (rate-limited, JSON in and out).
 
-    Same subprocess shape as DriveIndexer._run (rate-limited, JSON
-    out). ``write_calls`` counts files update/create calls so tests
+    ``write_calls`` counts files update/create calls so tests
     and dry-run audits can prove zero writes happened.
     """
 
@@ -185,25 +151,7 @@ class DriveWriter:
 
     def _run(self, args: list[str]) -> dict:
         self._limiter.wait()
-        try:
-            proc = subprocess.run(
-                [DRIVE_CLI, "drive"] + args,
-                capture_output=True, text=True, timeout=120,
-            )
-        except subprocess.TimeoutExpired as exc:
-            # Seen live 2026-11-13: files update applied server-side
-            # while the CLI call itself hung past 120s. A timeout is
-            # UNKNOWN state, not failure — callers must verify.
-            raise DriveTimeoutError(
-                f"Drive CLI timed out after 120s: {' '.join(args[:4])} "
-                "(the change may still have applied — verify live state)"
-            ) from exc
-        if proc.returncode != 0:
-            raise DriveCliError(
-                f"Drive CLI failed: {proc.stderr.strip()[:300]}",
-                stderr=proc.stderr,
-            )
-        return json.loads(proc.stdout)
+        return drive_channel.call(args)
 
     def get_file(self, file_id: str) -> dict:
         """Read-only metadata fetch (id, name, mimeType, parents)."""
@@ -282,6 +230,8 @@ class DriveWriter:
 def _translate_write_error(exc: DriveCliError) -> ExecutionError:
     """A 403 on a write means the token has no write scope — say so
     plainly instead of surfacing a raw API error."""
+    if isinstance(exc, DriveAuthError):
+        return ExecutionError(str(exc))
     if "403" in exc.stderr or "insufficientPermissions" in exc.stderr:
         return WriteScopeError(
             "Drive refused the write (HTTP 403): the connected Google "
@@ -297,7 +247,8 @@ def _split_folder_path(path: str) -> list[str]:
 
 
 def resolve_folder(drive: DriveWriter | DriveIndexer, path: str, root_id: str = "root",
-                   create: bool = True) -> tuple[str | None, list[str], list[str]]:
+                   create: bool = True, on_create=None,
+                   ) -> tuple[str | None, list[dict], list[str]]:
     """Resolve ``/Work/Product Photos/2026/`` to a Drive folder ID.
 
     Walks each segment from ``root_id``; a missing segment is created
@@ -307,7 +258,9 @@ def resolve_folder(drive: DriveWriter | DriveIndexer, path: str, root_id: str = 
     would have been created (dry-run reporting). ``created`` is a
     list of {"folder_id", "name", "parent_id"} dicts, so callers can
     log folder creation (rollback needs the IDs; folders are never
-    deleted, but the trail must exist).
+    deleted, but the trail must exist). ``on_create`` is called with
+    each one the moment it exists, so a run that stops halfway down a
+    path still leaves a record of the folders it made.
 
     ``drive`` may be a DriveWriter (execution) or a DriveIndexer
     (scan-time, read-only): with create=False only find_child is
@@ -326,12 +279,27 @@ def resolve_folder(drive: DriveWriter | DriveIndexer, path: str, root_id: str = 
         if not create:
             would_create.append(f"{prefix}{segment}/")
             return None, created, would_create
-        folder_id = drive.create_folder(segment, parent_id)
-        created.append({"folder_id": folder_id, "name": segment,
-                        "parent_id": parent_id})
+        folder = {"folder_id": _create_folder(drive, segment, parent_id),
+                  "name": segment, "parent_id": parent_id}
+        created.append(folder)
+        if on_create is not None:
+            on_create(folder)
+        folder_id = folder["folder_id"]
         parent_id = folder_id
         prefix = f"{prefix}{segment}/"
     return parent_id, created, []
+
+
+def _create_folder(drive: DriveWriter, name: str, parent_id: str) -> str:
+    """Create one folder. After a timeout, look before giving up: the
+    folder may exist, and a retry would make a second one."""
+    try:
+        return drive.create_folder(name, parent_id)
+    except DriveTimeoutError:
+        child = drive.find_child(parent_id, name, DRIVE_FOLDER_MIME)
+        if child is None:
+            raise
+        return child["id"]
 
 
 def append_log_record(log_path: str, record: dict) -> None:
@@ -350,6 +318,38 @@ def load_log(log_path: str) -> list[dict]:
             if line:
                 records.append(json.loads(line))
     return records
+
+
+def active_records(records: list[dict]) -> list[dict]:
+    """File changes in a log that are still in force, in log order.
+
+    A change that was rolled back later in the same log is no longer in
+    force. A file executed again after a rollback is.
+    """
+    active: list[dict] = []
+    for record in records:
+        if record.get("action") == "rolled_back":
+            # One marker undoes one change: the newest for that file.
+            for i in range(len(active) - 1, -1, -1):
+                if active[i]["file_id"] == record.get("restored_file_id"):
+                    del active[i]
+                    break
+        elif "file_id" in record:
+            active.append(record)
+    return active
+
+
+def _latest_per_file(records: list[dict]) -> list[dict]:
+    """The last record per file: the only one live Drive can still match."""
+    latest = {r["file_id"]: r for r in records if "file_id" in r}
+    return [r for r in records
+            if "file_id" in r and latest[r["file_id"]] is r]
+
+
+def _is_local_path(file_id: str) -> bool:
+    """A Drive ID is letters, digits, _ and -. Anything with a path
+    separator came from a local-folder scan."""
+    return "/" in file_id or "\\" in file_id
 
 
 def _check_collision(drive: DriveWriter, folder_id: str, name: str,
@@ -389,16 +389,37 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
         "steps": [],
         "skipped": skipped,
         "folders_to_create": [],
+        "new_folders": [],
     }
     if problems:
         return result
     folders_seen: set[str] = set()
+    targets_seen: dict[tuple[str, str], str] = {}
     for entry in approved:
         file_id = entry["file_id"]
+        target = (entry["target_folder_path"], entry["proposed_filename"])
+        if target in targets_seen:
+            # Caught here, before any write. Left to execute(), the
+            # second file would stop the run after the first had moved.
+            result["refused"].append(
+                f"{entry['original_name']!r}: two files in this batch "
+                f"would both become {entry['proposed_filename']!r} in "
+                f"{entry['target_folder_path']} (the other is "
+                f"{targets_seen[target]!r})"
+            )
+            continue
+        targets_seen[target] = entry["original_name"]
         try:
             current = drive.get_file(file_id)
-        except (DriveCliError, ExecutionError):
+        except (DriveCliError, ExecutionError) as exc:
+            if not is_not_found(exc):
+                # Sign-in or network trouble: the same for every file.
+                result["refused"].append(f"Drive could not be read: {exc}")
+                break
             result["refused"].append(
+                f"{entry['original_name']!r}: this came from a local-folder "
+                "scan, and only Google Drive files can be renamed"
+                if _is_local_path(file_id) else
                 f"{entry['original_name']!r}: file {file_id} not found "
                 "on Drive — re-run the scan"
             )
@@ -411,6 +432,16 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             if label not in folders_seen:
                 folders_seen.add(label)
                 result["folders_to_create"].append(label)
+            # folders_to_create names the first missing folder on each
+            # path. Nothing can exist below it, so new_folders lists
+            # every folder the run will really make.
+            path = label
+            below = _split_folder_path(entry["target_folder_path"])[
+                len(_split_folder_path(label)):]
+            for segment in [None, *below]:
+                path = path if segment is None else f"{path}{segment}/"
+                if path not in result["new_folders"]:
+                    result["new_folders"].append(path)
         already_placed = (
             target_id is not None
             and set(current_parents) == {target_id}
@@ -456,14 +487,18 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
 def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             log_path: str, *, execute: bool = False,
             write_token: WriteToken | None = None,
-            root_folder_id: str = "root") -> dict:
+            root_folder_id: str = "root", on_progress=None) -> dict:
     """Perform the approved plan. Refuses unless the gates all hold.
 
     Requires ``execute=True`` AND a fresh ``write_token`` minted by
     ``mint_write_token()``. Returns a report with executed,
     skipped, verification, and the log path. Raises GateRefused /
     WriteScopeError before or during the run; executed files stay
-    logged either way.
+    logged either way, and an error raised mid-run carries the report
+    so far as ``exc.report``.
+
+    ``on_progress(done, total, name)`` is called before each file and
+    once at the end.
     """
     if not execute:
         raise GateRefused(
@@ -483,113 +518,161 @@ def execute(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
         "verification": [],
         "log_path": log_path,
     }
-    created_ids: set[str] = set()
-    for step in planned["steps"]:
-        file_id = step["file_id"]
-        # Re-check fresh state right before the write: the file may
-        # have moved or been renamed since the plan was built.
-        current = drive.get_file(file_id)
-        if (current.get("name") != step["original_name"]
-                or set(current.get("parents", []))
-                != set(step["original_parent_ids"])):
-            raise GateRefused(
-                f"{step['original_name']!r}: Drive state changed since "
-                "the plan was built — re-run the scan and re-approve. "
-                f"({len(report['executed'])} file(s) already executed; "
-                "see the execution log.)"
-            )
-        target_id = step["target_folder_id"]
-        if target_id is None:
-            target_id, created, _ = resolve_folder(
-                drive, step["target_folder_path"], root_folder_id, create=True
-            )
-            for folder in created:
-                if folder["folder_id"] not in created_ids:
-                    created_ids.add(folder["folder_id"])
-                    report["folders_created"].append(folder["folder_id"])
-                    # Folders are never deleted, but their creation is
-                    # part of the audit trail — log it like a change.
-                    append_log_record(log_path, {
-                        "action": "folder_created",
-                        "folder_id": folder["folder_id"],
-                        "name": folder["name"],
-                        "parent_id": folder["parent_id"],
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    })
-        collider = _check_collision(
-            drive, target_id, step["proposed_filename"], file_id
+    try:
+        _run_steps(planned["steps"], drive, log_path, root_folder_id,
+                   report, on_progress)
+    except (ExecutionError, DriveCliError) as exc:
+        error = exc if isinstance(exc, ExecutionError) else ExecutionError(
+            f"Drive failed mid-run: {exc}. Run stopped; "
+            f"{len(report['executed'])} file(s) already executed are in "
+            "the log."
         )
-        if collider is not None:
-            raise GateRefused(
-                f"{step['original_name']!r}: target name "
-                f"{step['proposed_filename']!r} appeared in "
-                f"{step['target_folder_path']} after planning "
-                f"(file {collider}) — run aborted before this write."
-            )
-        original_parents = step["original_parent_ids"]
-        moving = set(original_parents) != {target_id}
-        new_parents = (
-            [target_id] if moving and target_id not in original_parents
-            else []
-        )
-        remove_parents = (
-            [p for p in original_parents if p != target_id]
-            if moving else []
-        )
-        new_name = (
-            step["proposed_filename"]
-            if step["original_name"] != step["proposed_filename"] else None
-        )
-        try:
-            drive.update_file(
-                file_id, name=new_name,
-                add_parents=new_parents or None,
-                remove_parents=remove_parents or None,
-            )
-        except DriveTimeoutError:
-            # The update may have applied server-side while the CLI
-            # call hung (seen live 2026-11-13). Verify live state
-            # before deciding: applied -> log it and continue;
-            # anything else -> stop the run, do not guess.
-            current = drive.get_file(file_id)
-            applied = (
-                current.get("name") == step["proposed_filename"]
-                and set(current.get("parents", [])) == {target_id}
-            )
-            if not applied:
-                raise ExecutionError(
-                    f"{step['original_name']!r}: files.update timed out "
-                    "after 120s and live Drive state does not match the "
-                    "plan — state unknown. Run stopped; no further "
-                    "files were touched. Verify this file by hand "
-                    "before re-running."
-                )
-        record = {
-            "file_id": file_id,
-            "original_name": step["original_name"],
-            "original_parent_ids": step["original_parent_ids"],
-            "new_name": step["proposed_filename"],
-            "new_parent_ids": [target_id],
-            "proposal_hash": step["proposal_hash"],
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
+        error.report = report  # type: ignore[attr-defined]
+        if error is exc:
+            raise
+        raise error from exc
+    report["verification"] = verify_records(report["executed"], drive)
+    for entry in report["verification"]:
+        append_log_record(log_path, {
+            "action": "verified",
+            "verified_file_id": entry["file_id"],
+            "ok": entry["ok"],
+            "timestamp": _now(),
+        })
+    return report
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _run_steps(steps: list[dict], drive: DriveWriter, log_path: str,
+               root_folder_id: str, report: dict, on_progress) -> None:
+    """Perform planned steps one at a time, logging each as it lands."""
+
+    def folder_created(folder: dict) -> None:
+        # Folders are never deleted, but their creation is part of the
+        # audit trail, so log it like a change.
+        report["folders_created"].append(folder["folder_id"])
+        append_log_record(log_path, {
+            "action": "folder_created", **folder, "timestamp": _now(),
+        })
+
+    for index, step in enumerate(steps):
+        if on_progress is not None:
+            on_progress(index, len(steps), step["original_name"])
+        record = _run_step(step, drive, root_folder_id, folder_created,
+                           len(report["executed"]))
         append_log_record(log_path, record)
         report["executed"].append(record)
-    report["verification"] = verify_records(report["executed"], drive)
-    return report
+    if on_progress is not None:
+        on_progress(len(steps), len(steps), None)
+
+
+def _run_step(step: dict, drive: DriveWriter, root_folder_id: str,
+              folder_created, already_done: int) -> dict:
+    """Rename and move one file. Returns its log record."""
+    file_id = step["file_id"]
+    # Re-check fresh state right before the write: the file may have
+    # moved or been renamed since the plan was built.
+    current = drive.get_file(file_id)
+    if (current.get("name") != step["original_name"]
+            or set(current.get("parents", []))
+            != set(step["original_parent_ids"])):
+        raise GateRefused(
+            f"{step['original_name']!r}: Drive state changed since "
+            "the plan was built — re-run the scan and re-approve. "
+            f"({already_done} file(s) already executed; "
+            "see the execution log.)"
+        )
+    target_id = step["target_folder_id"]
+    if target_id is None:
+        target_id, _created, _ = resolve_folder(
+            drive, step["target_folder_path"], root_folder_id,
+            create=True, on_create=folder_created,
+        )
+    collider = _check_collision(
+        drive, target_id, step["proposed_filename"], file_id
+    )
+    if collider is not None:
+        raise GateRefused(
+            f"{step['original_name']!r}: target name "
+            f"{step['proposed_filename']!r} appeared in "
+            f"{step['target_folder_path']} after planning "
+            f"(file {collider}) — run aborted before this write."
+        )
+    applied = _update_and_confirm(
+        drive, file_id, current_name=step["original_name"],
+        current_parents=step["original_parent_ids"],
+        name=step["proposed_filename"], parents=[target_id],
+    )
+    if not applied:
+        raise ExecutionError(
+            f"{step['original_name']!r}: files.update timed out and live "
+            "Drive state does not match the plan — state unknown. Run "
+            "stopped; no further files were touched. Verify this file by "
+            "hand before re-running."
+        )
+    return {
+        "file_id": file_id,
+        "original_name": step["original_name"],
+        "original_parent_ids": step["original_parent_ids"],
+        "new_name": step["proposed_filename"],
+        "new_parent_ids": [target_id],
+        "proposal_hash": step["proposal_hash"],
+        "timestamp": _now(),
+    }
+
+
+def _update_and_confirm(drive: DriveWriter, file_id: str, *,
+                        current_name: str, current_parents: list[str],
+                        name: str, parents: list[str]) -> bool:
+    """One rename+move call, sending only what differs.
+
+    The update may apply server-side while the call hangs (seen live
+    2026-11-13), so a timeout is settled by re-fetching the file. Returns
+    False when it timed out and the change did not land.
+    """
+    add = [p for p in parents if p not in current_parents]
+    remove = [p for p in current_parents if p not in parents]
+    try:
+        drive.update_file(
+            file_id, name=name if name != current_name else None,
+            add_parents=add or None, remove_parents=remove or None,
+        )
+    except DriveTimeoutError:
+        try:
+            live = drive.get_file(file_id)
+        except (DriveCliError, ExecutionError):
+            return False
+        return (live.get("name") == name
+                and set(live.get("parents", [])) == set(parents))
+    return True
 
 
 def verify_records(records: list[dict], drive: DriveWriter) -> list[dict]:
     """Re-fetch each executed file by ID; confirm name + parents.
 
     Returns one entry per record: ok flag plus expected vs actual.
-    Never assumes success.
+    Never assumes success. A file that cannot be read is a failed entry
+    with the reason, so one missing file does not hide the others.
     """
     out: list[dict] = []
-    for record in records:
-        if "file_id" not in record:
-            continue  # folder_created audit records are not files
-        current = drive.get_file(record["file_id"])
+    for record in _latest_per_file(records):
+        try:
+            current = drive.get_file(record["file_id"])
+        except (DriveCliError, ExecutionError) as exc:
+            out.append({
+                "file_id": record["file_id"],
+                "ok": False,
+                "expected_name": record["new_name"],
+                "actual_name": None,
+                "expected_parents": sorted(record["new_parent_ids"]),
+                "actual_parents": [],
+                "error": ("file not found on Drive" if is_not_found(exc)
+                          else f"could not be read: {exc}"),
+            })
+            continue
         actual_name = current.get("name")
         actual_parents = sorted(current.get("parents", []))
         expected_parents = sorted(record["new_parent_ids"])
@@ -609,8 +692,8 @@ def verify_records(records: list[dict], drive: DriveWriter) -> list[dict]:
 
 
 def verify_log(log_path: str, drive: DriveWriter) -> list[dict]:
-    """Verify every record in an execution log against live Drive."""
-    return verify_records(load_log(log_path), drive)
+    """Verify every change still in force in a log against live Drive."""
+    return verify_records(active_records(load_log(log_path)), drive)
 
 
 def rollback(log_path: str, drive: DriveWriter, *,
@@ -623,12 +706,16 @@ def rollback(log_path: str, drive: DriveWriter, *,
     ``execute=True`` it performs the restores — and requires a fresh
     ``write_token`` minted by ``mint_write_token()``. Never deletes
     anything; a file missing from Drive is reported and skipped,
-    not an error that aborts the rest.
+    not an error that aborts the rest. Each restore is logged, so
+    running rollback twice restores nothing twice. A restore whose
+    outcome is unknown, or a file that cannot be read, goes in
+    ``failed`` and stays in force in the log.
     """
-    records = load_log(log_path)
+    records = active_records(load_log(log_path))
     report: dict = {
         "restored": [],
         "missing": [],
+        "failed": [],
         "refused": [],
         "log_path": log_path,
     }
@@ -643,40 +730,54 @@ def rollback(log_path: str, drive: DriveWriter, *,
                 "restore_name": r["original_name"],
                 "restore_parent_ids": r["original_parent_ids"],
             }
-            for r in reversed(records) if "file_id" in r
+            for r in reversed(records)
         ]
         return report
     _require_write_token(write_token)
     for record in reversed(records):
-        if "file_id" not in record:
-            continue  # folder_created audit records are not rolled back
         file_id = record["file_id"]
-        try:
-            current = drive.get_file(file_id)
-        except (DriveCliError, ExecutionError):
-            report["missing"].append({
+
+        def failed(reason: str) -> None:
+            report["failed"].append({
                 "file_id": file_id,
                 "original_name": record["original_name"],
-                "reason": "file not found on Drive — cannot restore",
+                "reason": reason,
             })
+
+        try:
+            current = drive.get_file(file_id)
+        except (DriveCliError, ExecutionError) as exc:
+            if is_not_found(exc):
+                report["missing"].append({
+                    "file_id": file_id,
+                    "original_name": record["original_name"],
+                    "reason": "file not found on Drive — cannot restore",
+                })
+            else:
+                failed(f"could not be read: {exc}")
             continue
+        name = record["original_name"]
+        parents = record["original_parent_ids"]
         current_parents = list(current.get("parents", []))
-        add = [p for p in record["original_parent_ids"]
-               if p not in current_parents]
-        remove = [p for p in current_parents
-                  if p not in record["original_parent_ids"]]
-        new_name = (
-            record["original_name"]
-            if current.get("name") != record["original_name"] else None
-        )
-        drive.update_file(
-            file_id, name=new_name,
-            add_parents=add or None,
-            remove_parents=remove or None,
-        )
+        if (current.get("name") != name
+                or set(current_parents) != set(parents)):
+            if not _update_and_confirm(
+                drive, file_id, current_name=current.get("name"),
+                current_parents=current_parents,
+                name=name, parents=parents,
+            ):
+                failed("the restore timed out and did not land - check "
+                       "this file by hand")
+                continue
+        append_log_record(log_path, {
+            "action": "rolled_back",
+            "restored_file_id": file_id,
+            "restored_name": name,
+            "timestamp": _now(),
+        })
         report["restored"].append({
             "file_id": file_id,
-            "restored_name": record["original_name"],
-            "restored_parent_ids": record["original_parent_ids"],
+            "restored_name": name,
+            "restored_parent_ids": parents,
         })
     return report

@@ -1,76 +1,288 @@
-// Hermes Organizer — live dashboard pane (v0.1.2).
+// Hermes Organizer — live dashboard pane (v0.2.0).
 //
-// A single ESM file, loaded uncompiled from the unified package
-// (hermes-plugin/desktop/plugin.js). It imports only
-// '@hermes/plugin-sdk', 'react', and 'react/jsx-runtime' — the three
-// specifiers the loader resolves — and writes UI with jsx()/jsxs()
-// calls (no JSX syntax, which would not parse uncompiled).
+// A single ESM file, loaded uncompiled. It imports only the three
+// specifiers the loader resolves and builds UI with jsx()/jsxs() calls
+// (JSX syntax would not parse).
 //
-// The pane is a VIEW over the proposals / approvals / execution-log
-// files the agent tools wrote. It never touches Drive directly: every
-// approve / execute / rollback goes through the backend namespace
-// (dashboard/plugin_api.py) and the same approval gates the CLI uses
-// (per-item approval + proposal-hash match). Execute is a dry-run
-// until the user confirms the exact plan shown, in the pane.
+// The pane is a VIEW over the files the agent tools write. It never
+// touches Drive: approve, rename and undo all go through the backend
+// (dashboard/plugin_api.py) and the same gates the command line uses.
+// Nothing is renamed until the user has approved exact files, seen the
+// exact plan, and confirmed it.
 //
-// Dock: placement 'left' with dock { pane: 'sessions', pos: 'left' }
-// lands the pane next to sessions on first open. Placement is a
-// semantic role (docs: the pane stacks as tabs with panes of that
-// role and the user can drag it anywhere afterward) — a docked
-// starting position, not a locked position. Closing the pane's only
-// tab disables the plugin; re-enable it in Capabilities → Plugins.
+// Layout uses inline styles with theme variables: Desktop ships only the
+// utility classes its own code uses, so a class the app never needed
+// would silently do nothing here. State is always written in words, never
+// shown by color alone.
 //
-// Live updates: a socket to the backend namespace, with a 5 s poll
-// as the fallback (the socket is a no-op on OAuth remotes, so the
-// poll is the feed there). No hardcoded colors — theme variables
-// only (var(--ui-*)); status is shown as text, never color alone.
-import { host } from '@hermes/plugin-sdk'
+// Live updates: a socket that reports every file change, with a poll as
+// the fallback (the socket is a no-op on OAuth remotes).
+import { Badge, Button, Checkbox, EmptyState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, host } from '@hermes/plugin-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const PLUGIN_ID = 'hermes-organizer'
 const POLL_MS = 5000
+const NEWEST = 'newest'
+
+const DIM = 'var(--ui-text-tertiary)'
+const LINE = '1px solid var(--ui-stroke-tertiary)'
+const CARD = 'var(--ui-bg-quaternary)'
+
+// The five things a person needs to tell apart, in reading order.
+const GROUPS = [
+  { key: 'waiting', title: 'Waiting for your OK', statuses: ['proposed', 'restored'] },
+  { key: 'approved', title: 'Approved, not moved yet', statuses: ['approved'] },
+  { key: 'attention', title: 'Needs a look in Drive', statuses: ['mismatch'] },
+  { key: 'review', title: 'Could not name these', statuses: ['review'] },
+  { key: 'done', title: 'Done', statuses: ['verified', 'moved'] },
+]
+
+const STATUS_BADGE = {
+  proposed: null,
+  approved: { variant: 'default', text: 'Approved' },
+  moved: { variant: 'muted', text: 'Moved, not checked' },
+  verified: { variant: 'success', text: 'Checked in Drive' },
+  mismatch: { variant: 'destructive', text: 'Drive does not match' },
+  restored: { variant: 'warn', text: 'Undone' },
+  review: null,
+}
 
 // ---------------------------------------------------------------- helpers
 
-function post(ctx, path, body) {
-  return ctx.rest(path, { method: 'POST', body })
+function plural(n, word) {
+  return n + ' ' + word + (n === 1 ? '' : 's')
 }
 
-function shortName(name) {
-  return name && name.length > 42 ? name.slice(0, 39) + '...' : name
+function errorText(err) {
+  return String((err && err.message) || err || 'unknown error')
 }
 
 function confidencePct(value) {
-  return typeof value === 'number' ? Math.round(value * 100) + '%' : '—'
+  return typeof value === 'number' ? Math.round(value * 100) + '% sure' : ''
 }
 
-// ---------------------------------------------------------------- small pieces
+function folderLabel(path) {
+  return String(path || '').split('/').filter(Boolean).join(' / ')
+}
 
-function Section(props) {
+// Folders that no other folder in the list sits inside: naming
+// "Finance / Receipts / 2026" already says its parents are made too.
+function deepest(paths) {
+  return paths.filter((p) => !paths.some((q) => q !== p && q.startsWith(p)))
+}
+
+// A file name that may wrap after an underscore, never mid-extension.
+function wrappable(name) {
+  return String(name || '').split('_').flatMap((part, i) => (i ? ['_', jsx('wbr', {}, i), part] : [part]))
+}
+
+function when(iso) {
+  const time = Date.parse(iso || '')
+  return Number.isNaN(time) ? '' : new Date(time).toLocaleString([], {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
+}
+
+// proposals-20261222-031944-157.json -> "Dec 21, 10:19 PM". A file the
+// user named keeps its name.
+function scanLabel(name) {
+  const m = /^proposals-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-\d+\.json$/.exec(name)
+  return m ? when(m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6] + 'Z') : name
+}
+
+// ---------------------------------------------------------------- pieces
+
+function Text(props) {
+  return jsx('div', {
+    title: props.title,
+    style: {
+      fontSize: props.size || 12,
+      lineHeight: 1.45,
+      color: props.dim ? DIM : undefined,
+      fontWeight: props.strong ? 600 : undefined,
+      overflowWrap: 'anywhere',
+      ...props.style,
+    },
+    children: props.children,
+  })
+}
+
+function Box(props) {
+  return jsx('div', {
+    role: props.role,
+    'aria-live': props.live ? 'polite' : undefined,
+    style: {
+      display: 'flex', flexDirection: 'column', gap: 6, padding: 10,
+      borderRadius: 6, background: CARD, ...props.style,
+    },
+    children: props.children,
+  })
+}
+
+function Buttons(props) {
+  return jsx('div', {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+    children: props.children,
+  })
+}
+
+function Tile(props) {
   return jsxs('div', {
-    className: 'flex flex-col gap-1 border-b border-(--ui-border) pb-2',
+    style: {
+      flex: '1 1 0', minWidth: 0, padding: '7px 8px', borderRadius: 6,
+      background: CARD, opacity: props.value ? 1 : 0.6,
+    },
     children: [
-      jsx('div', { className: 'font-medium', children: props.title }),
-      props.children,
+      jsx('div', {
+        style: { fontSize: 18, fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' },
+        children: props.value,
+      }),
+      jsx('div', { style: { fontSize: 11, color: DIM, lineHeight: 1.3 }, children: props.label }),
     ],
   })
 }
 
-function Note(props) {
-  return jsx('div', {
-    className: 'text-(--ui-text-tertiary)',
-    children: props.children,
+function ActivityBar(props) {
+  const a = props.activity
+  if (!a) return null
+  if (a.phase === 'running') {
+    const verb = a.kind === 'execute' ? 'Renaming and moving' : 'Scanning'
+    const known = typeof a.total === 'number' && a.total > 0
+    const share = known ? Math.min(100, Math.round((a.done / a.total) * 100)) : 0
+    return jsxs(Box, {
+      live: true,
+      children: [
+        jsx(Text, { strong: true, children: known ? verb + ' ' + a.done + ' of ' + a.total : verb + '…' }),
+        jsx('div', {
+          role: 'progressbar',
+          'aria-valuenow': share, 'aria-valuemin': 0, 'aria-valuemax': 100,
+          'aria-label': verb,
+          style: { height: 5, borderRadius: 3, background: 'var(--ui-stroke-tertiary)', overflow: 'hidden' },
+          children: jsx('div', {
+            style: { height: '100%', width: share + '%', background: 'var(--ui-accent)', transition: 'width 300ms' },
+          }),
+        }),
+        a.current ? jsx(Text, { dim: true, size: 11, children: a.current }) : null,
+      ],
+    })
+  }
+  if (a.phase === 'failed' || a.phase === 'stalled') {
+    return jsx(Box, {
+      role: 'alert',
+      children: jsx(Text, {
+        children: a.phase === 'failed'
+          ? a.note || 'The last run stopped.'
+          : 'The last ' + (a.kind === 'execute' ? 'run' : 'scan') + ' stopped reporting at ' + a.done + ' of ' + (a.total || '?') + '. Check the agent chat.',
+      }),
+    })
+  }
+  return a.note ? jsx(Box, { children: jsx(Text, { children: a.note }) }) : null
+}
+
+function FileRow(props) {
+  const f = props.file
+  const badge = STATUS_BADGE[f.status]
+  const details = [f.subcategory, confidencePct(f.confidence)].filter(Boolean).join(' · ')
+  const body = f.proposed_filename
+    ? [
+        jsx(Text, { key: 'from', dim: true, size: 11, children: f.original_name }),
+        jsx(Text, { key: 'to', strong: true, title: f.proposed_filename, children: wrappable(f.proposed_filename) }),
+        jsx(Text, { key: 'where', dim: true, size: 11, children: folderLabel(f.target_folder_path) }),
+        jsxs('div', {
+          key: 'meta',
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+          children: [
+            badge ? jsx(Badge, { variant: badge.variant, children: badge.text }) : null,
+            jsx(Text, { dim: true, size: 11, children: details }),
+          ],
+        }),
+      ]
+    : [
+        jsx(Text, { key: 'name', children: f.original_name }),
+        jsx(Text, { key: 'why', dim: true, size: 11, children: confidencePct(f.confidence) + ', below the 60% needed to suggest a name' }),
+      ]
+  return jsxs(props.onToggle ? 'label' : 'div', {
+    style: {
+      display: 'flex', gap: 8, padding: '8px 0', borderTop: LINE,
+      cursor: props.onToggle ? 'pointer' : undefined,
+    },
+    children: [
+      props.onToggle ? jsx(Checkbox, {
+        checked: props.checked,
+        disabled: props.disabled,
+        onCheckedChange: () => props.onToggle(f.file_id),
+        'aria-label': 'Approve ' + f.original_name,
+        style: { marginTop: 2 },
+      }) : null,
+      jsx('div', { style: { minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 1 }, children: body }),
+    ],
   })
 }
 
-function ActionButton(props) {
-  return jsx('button', {
-    type: 'button',
-    disabled: props.disabled,
-    onClick: props.onClick,
-    className: 'rounded border px-2 py-1 text-left disabled:opacity-50',
-    children: props.children,
+// What a confirmed click will do, spelled out, then the click itself.
+function PlanCard(props) {
+  const { plan, busy } = props
+  const steps = plan.steps || []
+  const refused = plan.refused || []
+  const folders = plan.new_folders || []
+  if (refused.length) {
+    return jsxs(Box, {
+      role: 'alert',
+      children: [
+        jsx(Text, { strong: true, children: 'This batch can’t run yet. Nothing was changed.' }),
+        ...refused.map((r, i) => jsx(Text, { size: 11, children: r }, 'r' + i)),
+        jsx(Buttons, { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: props.onCancel, children: 'Close' }) }),
+      ],
+    })
+  }
+  if (!steps.length) {
+    return jsxs(Box, {
+      children: [
+        jsx(Text, { children: 'Nothing left to do: these files are already in place.' }),
+        jsx(Buttons, { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: props.onCancel, children: 'Close' }) }),
+      ],
+    })
+  }
+  return jsxs(Box, {
+    children: [
+      jsx(Text, { strong: true, children: 'Preview: ' + plural(steps.length, 'file') + ' will be renamed and moved' }),
+      ...steps.map((s) => jsxs('div', {
+        children: [
+          jsx(Text, { dim: true, size: 11, children: s.original_name }),
+          jsx(Text, { size: 11, children: ['→ ' + folderLabel(s.target_folder_path) + ' / ', ...wrappable(s.proposed_filename)] }),
+        ],
+      }, s.file_id)),
+      folders.length ? jsx(Text, { dim: true, size: 11, children: 'New folders: ' + deepest(folders).map(folderLabel).join(', ') }) : null,
+      jsx(Text, { dim: true, size: 11, children: 'Nothing is deleted, and you can undo this.' }),
+      jsxs(Buttons, {
+        children: [
+          props.confirming
+            ? jsx(Button, { size: 'sm', loading: busy, onClick: props.onConfirm, children: 'Yes, change ' + plural(steps.length, 'file') + ' in Drive' })
+            : jsx(Button, { size: 'sm', disabled: busy, onClick: props.onAsk, children: 'Rename and move ' + plural(steps.length, 'file') }),
+          jsx(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: props.onCancel, children: 'Not now' }),
+        ],
+      }),
+    ],
+  })
+}
+
+function UndoCard(props) {
+  const items = props.items
+  return jsxs(Box, {
+    children: [
+      jsx(Text, { strong: true, children: 'Undo ' + plural(items.length, 'change') + '?' }),
+      jsx(Text, { size: 11, dim: true, children: 'Every change still in this log goes back to its original name and folder:' }),
+      ...items.map((r) => jsx(Text, { size: 11, children: r.restore_name }, r.file_id)),
+      jsxs(Buttons, {
+        children: [
+          props.confirming
+            ? jsx(Button, { size: 'sm', loading: props.busy, onClick: props.onConfirm, children: 'Yes, put ' + plural(items.length, 'file') + ' back' })
+            : jsx(Button, { size: 'sm', disabled: props.busy, onClick: props.onAsk, children: 'Undo ' + plural(items.length, 'change') }),
+          jsx(Button, { size: 'sm', variant: 'outline', disabled: props.busy, onClick: props.onCancel, children: 'Keep them' }),
+        ],
+      }),
+    ],
   })
 }
 
@@ -80,422 +292,311 @@ function OrganizerPane(props) {
   const ctx = props.ctx
   const [backend, setBackend] = useState('loading') // loading | ok | error
   const [backendError, setBackendError] = useState('')
-  const [stateData, setStateData] = useState(null)
-  const [proposalsDoc, setProposalsDoc] = useState(null)
-  const [approvalsDoc, setApprovalsDoc] = useState(null)
-  const [logEntries, setLogEntries] = useState(null)
-  const [picked, setPicked] = useState({ proposals: '', approvals: '', log: '' })
+  const [board, setBoard] = useState(null)
+  // null follows the newest scan; a name pins that scan.
+  const [pinned, setPinned] = useState(null)
   const [checked, setChecked] = useState({})
-  const [plan, setPlan] = useState(null)
-  const [verifyResult, setVerifyResult] = useState(null)
-  const [rollbackPreview, setRollbackPreview] = useState(null)
-  const [confirm, setConfirm] = useState(null) // null | 'execute' | 'rollback'
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  // The batch being previewed, with the plan the user is looking at.
+  const [run, setRun] = useState(null)
+  const [undo, setUndo] = useState(null)
+  const [confirming, setConfirming] = useState(null) // null | 'run' | 'undo'
+  const [busy, setBusy] = useState(null)
+  const [notice, setNotice] = useState(null) // { text, bad, lines }
   const mounted = useRef(true)
+  const latestLoad = useRef(0)
 
-  const loadState = useCallback(async () => {
+  const load = useCallback(async () => {
+    const ticket = ++latestLoad.current
     try {
-      const data = await ctx.rest('/state')
-      if (!mounted.current) return
+      const data = await ctx.rest('/board' + (pinned ? '?file=' + encodeURIComponent(pinned) : ''))
+      if (!mounted.current || ticket !== latestLoad.current) return
       if (data && data.status === 'success') {
         setBackend('ok')
-        setBackendError('')
-        setStateData(data)
-        const latest = data.latest || {}
-        if (latest.proposals && latest.proposals.doc) {
-          setProposalsDoc(latest.proposals.doc)
-          setPicked((p) => ({ ...p, proposals: latest.proposals.file }))
-        }
-        if (latest.approvals && latest.approvals.doc) {
-          setApprovalsDoc(latest.approvals.doc)
-          setPicked((p) => ({ ...p, approvals: latest.approvals.file }))
-        }
-        if (latest.log && latest.log.file) {
-          setPicked((p) => ({ ...p, log: latest.log.file }))
-        }
+        setBoard(data)
       } else {
         setBackend('error')
-        setBackendError((data && data.error) || 'backend returned an error')
+        setBackendError((data && data.error) || 'The backend returned an error.')
       }
     } catch (err) {
-      if (!mounted.current) return
+      if (!mounted.current || ticket !== latestLoad.current) return
       setBackend('error')
-      setBackendError(String((err && err.message) || err))
+      setBackendError(errorText(err))
     }
-  }, [ctx])
+  }, [ctx, pinned])
 
   useEffect(() => {
     mounted.current = true
-    loadState()
-    const stopSocket = ctx.socket('/events', () => { loadState() })
-    const stopPoll = ctx.setInterval(() => { loadState() }, POLL_MS)
+    load()
+    const stopSocket = ctx.socket('/events', () => { load() })
+    const stopPoll = ctx.setInterval(() => { load() }, POLL_MS)
     return () => {
       mounted.current = false
       if (typeof stopSocket === 'function') stopSocket()
       if (typeof stopPoll === 'function') stopPoll()
     }
-  }, [ctx, loadState])
+  }, [ctx, load])
 
-  const pickFile = useCallback(async (kind, name) => {
-    setPicked((p) => ({ ...p, [kind]: name }))
-    if (!name) return
+  const file = board && board.file
+  // Ticks belong to one scan. A new scan starts with none.
+  useEffect(() => { setChecked({}) }, [file])
+
+  const rows = useMemo(() => (board && board.rows) || [], [board])
+  const selectable = useMemo(
+    () => rows.filter((r) => r.status === 'proposed' || r.status === 'restored'), [rows])
+  const picked = selectable.filter((r) => checked[r.file_id]).map((r) => r.file_id)
+
+  // One place for every backend call: busy state, errors, refresh.
+  const act = useCallback(async (name, fn) => {
+    setBusy(name)
+    setNotice(null)
     try {
-      if (kind === 'proposals') {
-        const data = await ctx.rest('/proposals?file=' + encodeURIComponent(name))
-        if (data && data.status === 'success') setProposalsDoc(data.doc)
-      } else if (kind === 'approvals') {
-        const data = await ctx.rest('/approvals?file=' + encodeURIComponent(name))
-        if (data && data.status === 'success') setApprovalsDoc(data.doc)
-      } else if (kind === 'log') {
-        const data = await ctx.rest('/log?file=' + encodeURIComponent(name))
-        if (data && data.status === 'success') setLogEntries(data.entries)
-      }
+      await fn()
     } catch (err) {
-      setNotice('Could not load ' + name + ': ' + String((err && err.message) || err))
-    }
-  }, [ctx])
-
-  const toggleChecked = useCallback((fileId) => {
-    setChecked((c) => ({ ...c, [fileId]: !c[fileId] }))
-  }, [])
-
-  const approveSelected = useCallback(async () => {
-    const ids = Object.keys(checked).filter((id) => checked[id])
-    if (!ids.length || !picked.proposals || !picked.approvals) return
-    setBusy(true)
-    try {
-      const out = await post(ctx, '/approve', {
-        proposals_file: picked.proposals,
-        approvals_file: picked.approvals,
-        approved_file_ids: ids,
-        note: 'approved in the Organizer pane',
-      })
-      if (out.status === 'success') {
-        setNotice('Approved ' + out.approved_count + ' item(s).')
-        host.notify({ kind: 'info', message: 'Organizer: approved ' + out.approved_count + ' item(s).' })
-        setChecked({})
-        loadState()
-      } else {
-        setNotice('Approve refused: ' + (out.error || 'unknown error'))
-        host.notify({ kind: 'error', message: 'Organizer approve refused.' })
-      }
-    } catch (err) {
-      setNotice('Approve failed: ' + String((err && err.message) || err))
+      setNotice({ bad: true, text: errorText(err) })
     } finally {
-      setBusy(false)
-    }
-  }, [ctx, checked, picked, loadState])
-
-  const dryRun = useCallback(async () => {
-    if (!picked.proposals || !picked.approvals) return
-    setBusy(true)
-    setConfirm(null)
-    try {
-      const out = await post(ctx, '/plan', {
-        proposals_file: picked.proposals,
-        approvals_file: picked.approvals,
-      })
-      if (out.status === 'success') {
-        setPlan(out)
-      } else {
-        setNotice('Dry-run refused: ' + (out.error || 'unknown error'))
+      if (mounted.current) {
+        setBusy(null)
+        load()
       }
-    } catch (err) {
-      setNotice('Dry-run failed: ' + String((err && err.message) || err))
-    } finally {
-      setBusy(false)
     }
-  }, [ctx, picked])
+  }, [load])
 
-  const executeConfirmed = useCallback(async () => {
-    if (!picked.proposals || !picked.approvals) return
-    setBusy(true)
-    try {
-      const out = await post(ctx, '/execute', {
-        proposals_file: picked.proposals,
-        approvals_file: picked.approvals,
-        log_file: picked.log || 'execution-log.jsonl',
-        execute: true,
-      })
-      if (out.status === 'success' && out.mode === 'executed') {
-        const bad = (out.verification || []).filter((v) => !v.ok).length
-        setNotice('Executed ' + out.executed.length + ' file(s). ' + (bad ? bad + ' did NOT verify — see below.' : 'All verified ok.'))
-        host.notify({ kind: bad ? 'error' : 'info', message: 'Organizer: executed ' + out.executed.length + ' file(s).' })
-        setVerifyResult({ log_path: out.log_path, verification: out.verification })
-        setPlan(null)
-        setConfirm(null)
-        loadState()
-      } else {
-        setNotice('Execute refused: ' + (out.error || (out.refused && out.refused.join('; ')) || 'unknown error'))
-        host.notify({ kind: 'error', message: 'Organizer execute refused.' })
-      }
-    } catch (err) {
-      setNotice('Execute failed: ' + String((err && err.message) || err))
-    } finally {
-      setBusy(false)
+  const post = useCallback((path, body, timeoutMs) => ctx.rest(path, { method: 'POST', body, timeoutMs }), [ctx])
+
+  const preview = useCallback(async (batch) => {
+    const plan = await post('/plan', { proposals_file: batch.proposals_file, approvals_file: batch.approvals_file }, 300000)
+    if (plan.status !== 'success') throw new Error(plan.error || 'The preview failed.')
+    setConfirming(null)
+    setRun({ batch, plan })
+  }, [post])
+
+  const approve = () => act('approve', async () => {
+    const out = await post('/approve', { proposals_file: file, approved_file_ids: picked })
+    if (out.status !== 'success') throw new Error(out.error || 'The approval was refused.')
+    setChecked({})
+    await preview(out)
+  })
+
+  const execute = () => act('execute', async () => {
+    // A long batch outlives a normal request timeout; the activity bar
+    // keeps reporting either way.
+    const out = await post('/execute', { ...run.batch, execute: true }, 3600000)
+    setRun(null)
+    setConfirming(null)
+    const changed = (out.executed || []).length
+    const wrong = (out.verification || []).filter((v) => !v.ok)
+    if (out.status === 'success') {
+      setNotice({ text: plural(changed, 'file') + ' renamed, moved and checked in Drive.' })
+      host.notify({ kind: 'info', message: 'Organizer: ' + plural(changed, 'file') + ' organized.' })
+      return
     }
-  }, [ctx, picked, loadState])
+    setNotice({
+      bad: true,
+      text: changed ? plural(changed, 'file') + ' changed before it stopped. ' + (out.error || '') : 'Nothing was changed. ' + (out.error || ''),
+      lines: wrong.map((v) => v.expected_name + ': Drive shows ' + (v.actual_name || v.error || 'no such file')),
+    })
+    host.notify({ kind: 'error', message: 'Organizer: the run did not finish cleanly.' })
+  })
 
-  const verifyLog = useCallback(async () => {
-    if (!picked.log) return
-    setBusy(true)
-    try {
-      const out = await ctx.rest('/verify?log=' + encodeURIComponent(picked.log))
-      if (out.status === 'success') {
-        setVerifyResult({ log_path: picked.log, verification: out.verification })
-        setNotice('Verified ' + out.verified_ok + '/' + out.total + ' ok.')
-      } else {
-        setNotice('Verify failed: ' + (out.error || 'unknown error'))
-      }
-    } catch (err) {
-      setNotice('Verify failed: ' + String((err && err.message) || err))
-    } finally {
-      setBusy(false)
-    }
-  }, [ctx, picked])
-
-  const rollbackDryRun = useCallback(async () => {
-    if (!picked.log) return
-    setBusy(true)
-    setConfirm(null)
-    try {
-      const out = await post(ctx, '/rollback', { log_file: picked.log })
-      if (out.status === 'success') {
-        setRollbackPreview(out)
-      } else {
-        setNotice('Rollback dry-run refused: ' + (out.error || 'unknown error'))
-      }
-    } catch (err) {
-      setNotice('Rollback dry-run failed: ' + String((err && err.message) || err))
-    } finally {
-      setBusy(false)
-    }
-  }, [ctx, picked])
-
-  const rollbackConfirmed = useCallback(async () => {
-    if (!picked.log) return
-    setBusy(true)
-    try {
-      const out = await post(ctx, '/rollback', { log_file: picked.log, execute: true })
-      if (out.status === 'success' && out.mode === 'executed') {
-        setNotice('Restored ' + out.restored.length + ' file(s).' + (out.missing.length ? ' ' + out.missing.length + ' missing.' : ''))
-        host.notify({ kind: 'info', message: 'Organizer: restored ' + out.restored.length + ' file(s).' })
-        setRollbackPreview(null)
-        setConfirm(null)
-        loadState()
-      } else {
-        setNotice('Rollback refused: ' + (out.error || 'unknown error'))
-      }
-    } catch (err) {
-      setNotice('Rollback failed: ' + String((err && err.message) || err))
-    } finally {
-      setBusy(false)
-    }
-  }, [ctx, picked, loadState])
-
-  // ------------------------------------------------------------ render
-
-  const files = (stateData && stateData.files) || { proposals: [], approvals: [], logs: [] }
-  const entries = (proposalsDoc && proposalsDoc.proposals) || []
-  const actionable = entries.filter((e) => e.proposed_filename)
-  const review = entries.filter((e) => !e.proposed_filename)
-  const checkedCount = Object.keys(checked).filter((id) => checked[id]).length
-  const approvedMap = {}
-  if (approvalsDoc && approvalsDoc.proposals) {
-    approvalsDoc.proposals.forEach((e) => { approvedMap[e.file_id] = !!e.approved })
-  }
-  const planSteps = (plan && plan.steps) || []
-  const planRefused = (plan && plan.refused) || []
-  const verifyRows = (verifyResult && verifyResult.verification) || []
-  const wouldRestore = (rollbackPreview && rollbackPreview.would_restore) || []
-
-  const proposalRows = actionable.map((e) => {
-    const isChecked = !!checked[e.file_id]
-    const isApproved = !!approvedMap[e.file_id]
-    return jsxs('label', {
-      key: e.file_id,
-      className: 'flex flex-col gap-0.5 border-b pb-1',
-      children: [
-        jsxs('span', {
-          children: [
-            jsx('input', {
-              type: 'checkbox',
-              checked: isChecked,
-              disabled: isApproved,
-              onChange: () => toggleChecked(e.file_id),
-            }),
-            jsx('span', { children: ' ' + shortName(e.original_name) }),
-          ],
-        }),
-        jsx('span', {
-          className: 'text-(--ui-text-tertiary)',
-          children: '→ ' + shortName(e.proposed_filename) + ' · ' + (e.subcategory || '') + ' · ' + confidencePct(e.confidence) + (isApproved ? ' · approved' : ''),
-        }),
-      ],
+  const verify = () => act('verify', async () => {
+    const out = await ctx.rest('/verify?log=' + encodeURIComponent(board.log_file), { timeoutMs: 600000 })
+    if (out.status !== 'success') throw new Error(out.error || 'The check failed.')
+    const wrong = (out.verification || []).filter((v) => !v.ok)
+    setNotice({
+      bad: wrong.length > 0,
+      text: out.verified_ok + ' of ' + out.total + ' match Drive right now.',
+      lines: wrong.map((v) => v.expected_name + ': Drive shows ' + (v.actual_name || v.error || 'no such file')),
     })
   })
 
-  const reviewRows = review.map((e) => jsx('div', {
-    key: e.file_id,
-    className: 'text-(--ui-text-tertiary)',
-    children: shortName(e.original_name) + ' — human review (no proposal)',
-  }))
+  const previewUndo = () => act('undo', async () => {
+    const out = await post('/rollback', { log_file: board.log_file })
+    if (out.status !== 'success') throw new Error(out.error || 'The undo preview failed.')
+    setConfirming(null)
+    setUndo({ log_file: board.log_file, items: out.would_restore || [] })
+  })
 
-  const planRows = planSteps.map((s) => jsx('div', {
-    key: s.file_id,
-    children: shortName(s.original_name) + ' → ' + shortName(s.proposed_filename),
-  }))
-  const refusedRows = planRefused.map((r, i) => jsx('div', {
-    key: 'refused-' + i,
-    children: 'Refused: ' + r,
-  }))
-  const verifyRowsEl = verifyRows.map((v) => jsx('div', {
-    key: v.file_id,
-    children: '[' + (v.ok ? 'ok' : 'MISMATCH') + '] ' + shortName(v.expected_name) + (v.ok ? '' : ' — Drive shows ' + shortName(v.actual_name)),
-  }))
-  const restoreRows = wouldRestore.map((r) => jsx('div', {
-    key: r.file_id,
-    children: 'would restore: ' + shortName(r.restore_name),
-  }))
+  const runUndo = () => act('undo', async () => {
+    const out = await post('/rollback', { log_file: undo.log_file, execute: true }, 3600000)
+    setUndo(null)
+    setConfirming(null)
+    const restored = (out.restored || []).length
+    const problems = [...(out.missing || []), ...(out.failed || [])]
+    setNotice({
+      bad: out.status !== 'success' || problems.length > 0,
+      text: plural(restored, 'file') + ' put back.' + (out.status !== 'success' ? ' ' + (out.error || '') : ''),
+      lines: problems.map((p) => p.original_name + ': ' + p.reason),
+    })
+  })
 
-  const fileOptions = (names) => names.map((n) => jsx('option', { key: n, value: n, children: n }))
+  // ------------------------------------------------------------ render
 
-  return jsxs('div', {
-    className: 'flex h-full flex-col gap-2 overflow-y-auto p-3 text-sm',
+  const column = { display: 'flex', flexDirection: 'column', gap: 10 }
+  // The header and live progress stay put while the file list scrolls.
+  const shell = (children, header) => jsxs('div', {
+    style: { height: '100%', display: 'flex', flexDirection: 'column', color: 'var(--ui-text-primary)' },
     children: [
-      jsxs('div', {
-        children: [
-          jsx('div', { className: 'font-medium', children: 'Hermes Organizer' }),
-          jsx(Note, { children: 'Live view of the proposals, approvals, and execution logs the agent tools wrote. Nothing here touches Drive directly.' }),
-        ],
-      }),
-      backend === 'loading' ? jsx(Note, { children: 'Connecting to the Organizer backend…' }) : null,
-      backend === 'error' ? jsxs(Section, {
-        title: 'Backend unavailable',
-        children: [
-          jsx('div', { children: backendError || 'The backend did not answer.' }),
-          jsx(Note, { children: 'Enable the Organizer plugin in Capabilities → Plugins, add hermes-organizer to plugins.enabled in config.yaml, and restart the gateway. The pane degrades to this notice until then.' }),
-        ],
-      }) : null,
-      notice ? jsx('div', { children: notice }) : null,
-      backend === 'ok' ? jsxs(Section, {
-        title: 'Files',
-        children: [
-          jsxs('label', {
-            children: [
-              jsx('span', { children: 'Proposals: ' }),
-              jsx('select', {
-                value: picked.proposals,
-                onChange: (ev) => pickFile('proposals', ev.target.value),
-                children: fileOptions(files.proposals),
-              }),
-            ],
-          }),
-          jsxs('label', {
-            children: [
-              jsx('span', { children: 'Approvals: ' }),
-              jsx('select', {
-                value: picked.approvals,
-                onChange: (ev) => pickFile('approvals', ev.target.value),
-                children: fileOptions(files.approvals),
-              }),
-            ],
-          }),
-          jsxs('label', {
-            children: [
-              jsx('span', { children: 'Execution log: ' }),
-              jsx('select', {
-                value: picked.log,
-                onChange: (ev) => pickFile('log', ev.target.value),
-                children: fileOptions(files.logs),
-              }),
-            ],
-          }),
-          jsx(Note, { children: entries.length + ' proposed · ' + actionable.length + ' actionable · ' + review.length + ' in review · ' + Object.keys(approvedMap).filter((id) => approvedMap[id]).length + ' approved' }),
-        ],
-      }) : null,
-      backend === 'ok' && entries.length ? jsxs(Section, {
-        title: 'Proposals — check the ones to approve',
-        children: [
-          ...proposalRows,
-          ...reviewRows,
-          jsx(ActionButton, {
-            disabled: busy || !checkedCount || !picked.proposals || !picked.approvals,
-            onClick: approveSelected,
-            children: checkedCount ? 'Approve ' + checkedCount + ' selected' : 'Approve selected',
-          }),
-          jsx(Note, { children: 'Approving records your yes for these exact items. A re-scan changes the proposals and the old approval is refused as stale.' }),
-        ],
-      }) : null,
-      backend === 'ok' && !entries.length ? jsx(Note, { children: 'No proposals file yet — run a scan from the agent first.' }) : null,
-      backend === 'ok' ? jsxs(Section, {
-        title: 'Execute — dry-run first, always',
-        children: [
-          jsx(ActionButton, {
-            disabled: busy || !picked.proposals || !picked.approvals,
-            onClick: dryRun,
-            children: 'Dry-run the approved plan',
-          }),
-          ...refusedRows,
-          ...planRows,
-          plan && !planRefused.length && planSteps.length ? jsx(Note, { children: planSteps.length + ' step(s) ready. Check them, then execute.' }) : null,
-          plan && !planRefused.length && planSteps.length ? (
-            confirm === 'execute'
-              ? jsxs('div', {
-                children: [
-                  jsx(ActionButton, { disabled: busy, onClick: executeConfirmed, children: 'Confirm: execute these ' + planSteps.length + ' step(s)' }),
-                  jsx(ActionButton, { disabled: busy, onClick: () => setConfirm(null), children: 'Cancel' }),
-                ],
-              })
-              : jsx(ActionButton, { disabled: busy, onClick: () => setConfirm('execute'), children: 'Execute the dry-run plan' })
-          ) : null,
-          jsx(Note, { children: 'Execute renames and moves only approved items. Nothing is ever deleted.' }),
-        ],
-      }) : null,
-      backend === 'ok' ? jsxs(Section, {
-        title: 'Verify',
-        children: [
-          jsx(ActionButton, {
-            disabled: busy || !picked.log,
-            onClick: verifyLog,
-            children: 'Verify the execution log against live Drive',
-          }),
-          ...verifyRowsEl,
-        ],
-      }) : null,
-      backend === 'ok' ? jsxs(Section, {
-        title: 'Rollback',
-        children: [
-          jsx(ActionButton, {
-            disabled: busy || !picked.log,
-            onClick: rollbackDryRun,
-            children: 'Preview what rollback would restore',
-          }),
-          ...restoreRows,
-          rollbackPreview && wouldRestore.length ? (
-            confirm === 'rollback'
-              ? jsxs('div', {
-                children: [
-                  jsx(ActionButton, { disabled: busy, onClick: rollbackConfirmed, children: 'Confirm: restore ' + wouldRestore.length + ' file(s)' }),
-                  jsx(ActionButton, { disabled: busy, onClick: () => setConfirm(null), children: 'Cancel' }),
-                ],
-              })
-              : jsx(ActionButton, { disabled: busy, onClick: () => setConfirm('rollback'), children: 'Roll back from this log' })
-          ) : null,
-          jsx(Note, { children: 'Rollback restores original names and folders. It never deletes anything.' }),
-        ],
-      }) : null,
-      jsx(Note, { children: 'Data dir: ' + ((stateData && stateData.data_dir) || '—') + ' · refreshes every 5 s' }),
+      header ? jsx('div', { style: { ...column, padding: '12px 12px 10px', borderBottom: LINE }, children: header }) : null,
+      jsx('div', { style: { ...column, flex: 1, minHeight: 0, overflowY: 'auto', padding: 12 }, children }),
     ],
   })
+
+  if (backend === 'loading') return shell(jsx(Text, { dim: true, children: 'Connecting…' }))
+
+  if (backend === 'error' && !board) {
+    return shell(jsxs(Box, {
+      role: 'alert',
+      children: [
+        jsx(Text, { strong: true, children: 'The Organizer’s backend is off' }),
+        jsx(Text, { children: 'This pane and its backend are switched on separately. Turn on Hermes Organizer for this agent in Capabilities → Plugins, or add hermes-organizer to plugins.enabled in config.yaml, then restart the gateway.' }),
+        jsx(Text, { dim: true, size: 11, children: backendError }),
+        jsx(Buttons, { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: load, children: 'Try again' }) }),
+      ],
+    }))
+  }
+
+  const counts = board.counts
+  const working = Boolean(busy) || board.busy
+  const waitingCount = counts.proposed + counts.restored
+  const doneCount = counts.verified + counts.moved
+  // A batch approved earlier (in chat, or before a restart) and never run.
+  const openBatch = !run && board.batches && board.batches[0]
+
+  const groups = GROUPS.map((g) => {
+    const items = rows.filter((r) => g.statuses.includes(r.status))
+    if (!items.length) return null
+    const canPick = g.key === 'waiting'
+    return jsxs('section', {
+      children: [
+        jsx(Text, { strong: true, style: { paddingBottom: 4 }, children: g.title + ' (' + items.length + ')' }),
+        ...items.map((f) => jsx(FileRow, {
+          file: f,
+          checked: Boolean(checked[f.file_id]),
+          disabled: working,
+          onToggle: canPick ? (id) => setChecked((c) => ({ ...c, [id]: !c[id] })) : null,
+        }, f.file_id)),
+      ],
+    }, g.key)
+  })
+
+  const header = [
+    jsxs('header', {
+      children: [
+        jsxs('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 6 },
+          children: [
+            jsx(Text, { strong: true, size: 14, children: 'Organizer' }),
+            board.channel === 'demo' ? jsx(Badge, { variant: 'warn', children: 'Demo Drive, no real files' }) : null,
+          ],
+        }),
+        file ? jsx(Text, { dim: true, size: 11, children: (board.source || 'Scan') + (board.generated_at ? ', ' + when(board.generated_at) : '') }) : null,
+      ],
+    }, 'header'),
+
+    backend === 'error' ? jsx(Box, {
+      role: 'alert',
+      children: jsx(Text, { children: 'Lost contact with the backend. Showing the last known state; retrying.' }),
+    }, 'lost') : null,
+
+    file ? jsxs('div', {
+      style: { display: 'flex', gap: 6 },
+      children: [
+        jsx(Tile, { value: waitingCount, label: 'need your OK' }),
+        jsx(Tile, { value: counts.approved, label: 'approved' }),
+        jsx(Tile, { value: doneCount, label: 'done' }),
+        jsx(Tile, { value: counts.review + counts.mismatch, label: 'need a look' }),
+      ],
+    }, 'tiles') : null,
+
+    jsx(ActivityBar, { activity: board.activity }, 'activity'),
+  ]
+
+  return shell([
+    notice ? jsxs(Box, {
+      role: notice.bad ? 'alert' : 'status',
+      children: [
+        jsx(Text, { strong: true, children: notice.text }),
+        ...(notice.lines || []).map((l, i) => jsx(Text, { size: 11, children: l }, 'l' + i)),
+      ],
+    }, 'notice') : null,
+
+    run ? jsx(PlanCard, {
+      plan: run.plan, busy: busy === 'execute', confirming: confirming === 'run',
+      onAsk: () => setConfirming('run'),
+      onConfirm: execute,
+      onCancel: () => { setRun(null); setConfirming(null) },
+    }, 'plan') : null,
+
+    openBatch ? jsxs(Box, {
+      children: [
+        jsx(Text, { children: plural(openBatch.waiting, 'approved file') + ' waiting to be moved.' }),
+        jsx(Buttons, {
+          children: jsx(Button, {
+            size: 'sm', disabled: working, loading: busy === 'preview',
+            onClick: () => act('preview', () => preview(openBatch)), children: 'Preview the changes',
+          }),
+        }),
+      ],
+    }, 'open') : null,
+
+    selectable.length && !run ? jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: 4 },
+      children: [
+        jsx(Button, {
+          size: 'sm', disabled: working || !picked.length, loading: busy === 'approve', onClick: approve,
+          children: picked.length ? 'Approve ' + plural(picked.length, 'file') + ' and preview' : 'Tick the files you approve',
+        }),
+        jsx(Text, { dim: true, size: 11, children: 'Leave a file unticked to skip it. Approving does not move anything yet.' }),
+      ],
+    }, 'approve') : null,
+
+    file && rows.length ? groups : jsx(EmptyState, {
+      title: file ? 'That scan found no files' : 'Nothing scanned yet',
+      description: 'Ask Hermes: “Scan my Drive folder and propose names.” Suggestions show up here for your OK.',
+    }, 'empty'),
+
+    undo ? jsx(UndoCard, {
+      items: undo.items, busy: busy === 'undo', confirming: confirming === 'undo',
+      onAsk: () => setConfirming('undo'),
+      onConfirm: runUndo,
+      onCancel: () => { setUndo(null); setConfirming(null) },
+    }, 'undo') : null,
+
+    board.undoable && !undo ? jsxs(Buttons, {
+      children: [
+        jsx(Button, { size: 'sm', variant: 'outline', disabled: working, loading: busy === 'verify', onClick: verify, children: 'Check against Drive' }),
+        jsx(Button, { size: 'sm', variant: 'outline', disabled: working, loading: busy === 'undo', onClick: previewUndo, children: 'Undo…' }),
+      ],
+    }, 'after') : null,
+
+    board.proposals_files.length > 1 ? jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: 3 },
+      children: [
+        jsx(Text, { dim: true, size: 11, children: 'Show scan' }),
+        jsxs(Select, {
+          value: pinned || NEWEST,
+          disabled: working,
+          onValueChange: (name) => { setPinned(name === NEWEST ? null : name); setRun(null) },
+          children: [
+            jsx(SelectTrigger, { 'aria-label': 'Show scan', style: { width: '100%' }, children: jsx(SelectValue, {}) }),
+            jsxs(SelectContent, {
+              children: [
+                jsx(SelectItem, { value: NEWEST, children: 'Newest' }, NEWEST),
+                ...board.proposals_files.slice().reverse().map((n) => jsx(SelectItem, { value: n, children: scanLabel(n) }, n)),
+              ],
+            }),
+          ],
+        }),
+      ],
+    }, 'scans') : null,
+  ], header)
 }
 
 export default {
   id: PLUGIN_ID,
   name: 'Hermes Organizer',
-  // The desktop half ships opt-in: it inventories in Capabilities →
-  // Plugins but stays disabled until the user flips it on.
+  // The desktop half ships opt-in: it is listed in Capabilities →
+  // Plugins but stays off until the user turns it on.
   defaultEnabled: false,
   register(ctx) {
     ctx.register({

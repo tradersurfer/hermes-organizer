@@ -74,17 +74,21 @@ def test_manifest_parses_and_lists_seven_tools():
     with open(os.path.join(PLUGIN_DIR, "plugin.yaml"), encoding="utf-8") as fh:
         manifest = yaml.safe_load(fh)
     assert manifest["name"] == "hermes-organizer"
-    assert manifest["version"] == "0.1.2"
+    assert manifest["version"] == "0.2.0"
     assert manifest["author"] == "tradersurfer93"
     assert manifest["license"] == "MIT"
-    assert manifest["requires_hermes"] == ">=0.21.6"
+    assert manifest["requires_hermes"] == ">=0.22.3"
     assert manifest["provides_tools"] == TOOLS
     # Vision keys are optional, not required: OCR-only is a supported
-    # configuration, so the manifest must not gate loading on them.
+    # configuration, so the manifest must not gate loading on them. The
+    # Google client pair (Hermes Drive sign-in) is optional for the same
+    # reason: local-folder scans need no Google account.
     assert "requires_env" not in manifest
     optional = {e["name"] for e in manifest["optional_env"]}
     assert optional == {
         "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GEMINI_API_KEY",
+        "HERMES_ORGANIZER_GOOGLE_CLIENT_ID",
+        "HERMES_ORGANIZER_GOOGLE_CLIENT_SECRET",
     }
 
 

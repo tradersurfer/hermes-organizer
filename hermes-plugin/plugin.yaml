@@ -1,12 +1,13 @@
 manifest_version: 2
 api_version: 1
 name: hermes-organizer
-version: 0.1.2
-description: Hermes Organizer — index, OCR/vision-classify, and propose renames for unstructured Google Drive files, then rename and move them only after the owner's per-item approval, with verification and rollback. Scan -> propose -> approve -> execute -> verify. Read-only by default; nothing is renamed, moved, or deleted without an approvals file whose hashes match the proposals. v0.1.2 fixes the Grok review findings - a per-call write token replaces the module-global flag, approve_all is removed, every Drive list call is paginated (token requested in fields), and vision keys moved to optional_env. v0.1.1 added the live dashboard pane and target-aware dedup (proposals check the destination folder's live filenames). v0.1.0 was the fresh public start (the core tool is v0.7.0 in the same repo).
+version: 0.2.0
+description: Hermes Organizer — finds unnamed images in Google Drive, reads them with on-device OCR (and an optional vision model), and proposes a clean name and folder for each. Nothing is renamed or moved until you approve that exact file; every change is logged, checked against Drive, and can be undone, and nothing is ever deleted. Includes a live Hermes Desktop pane to approve, watch and undo.
 author: tradersurfer93
 license: MIT
-requires_hermes: ">=0.21.6"
+requires_hermes: ">=0.22.3"
 tags: [files, drive, organization, ocr, vision]
+homepage: https://github.com/tradersurfer/hermes-organizer
 provides_tools:
   - organizer_scan
   - organizer_propose
@@ -34,7 +35,28 @@ optional_env:
     description: "Cloudflare account ID for Workers AI. Optional: only needed with CLOUDFLARE_API_TOKEN."
   - name: GEMINI_API_KEY
     description: "Gemini API key — enables the gemini vision provider. Optional: only needed when vision_provider is gemini."
+    secret: true
+  - name: HERMES_ORGANIZER_GOOGLE_CLIENT_ID
+    description: "Your own Google OAuth client ID (type: Desktop app). Needed for Google Drive folders, not for local ones."
+  - name: HERMES_ORGANIZER_GOOGLE_CLIENT_SECRET
+    description: "The matching Google OAuth client secret."
+    secret: true
+# Google Drive sign-in, run by Hermes: `hermes auth add
+# hermes-organizer:google-drive`. Hermes stores and refreshes the token
+# and attaches it to requests; the plugin never receives it. The full
+# drive scope is required: renaming and moving files this app did not
+# create is not possible with drive.file.
+oauth:
+  - id: google-drive
+    authorize_url: https://accounts.google.com/o/oauth2/v2/auth
+    token_url: https://oauth2.googleapis.com/token
+    scopes:
+      - https://www.googleapis.com/auth/drive
+    client_id_env: HERMES_ORGANIZER_GOOGLE_CLIENT_ID
+    client_secret_env: HERMES_ORGANIZER_GOOGLE_CLIENT_SECRET
+    hosts: [www.googleapis.com]
+    authorize_params: {access_type: offline, prompt: consent}
 config_schema:
   vision_provider: {type: str, default: "cloudflare", label: "Vision provider", description: "cloudflare (default) or gemini. Vision is a second opinion only — OCR-only scanning works with no credentials at all."}
-  approval_required: {type: bool, default: true, label: "Require owner approval for renames/moves", description: "When true (default), organizer_execute refuses without an approvals file whose hashes match the proposals. Do not disable."}
+  approval_required: {type: bool, default: true, label: "Require owner approval (always on)", description: "Shown for transparency. organizer_execute always refuses without an approvals file whose hashes match the proposals, whatever this says. Do not disable."}
   confidence_threshold: {type: str, default: "0.60", label: "Confidence threshold (locked)", description: "Shown for transparency. Locked at 0.60 and not user-lowerable — the classifier uses 0.60 whatever this says. Files below 0.60 go to human review."}

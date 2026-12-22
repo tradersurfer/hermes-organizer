@@ -6,10 +6,14 @@ No real user data — all content is invented and generic.
 from __future__ import annotations
 
 import os
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)))
+# Pass a folder as the first argument to write somewhere else.
+OUT = (os.path.abspath(sys.argv[1])
+       if __name__ == "__main__" and len(sys.argv) > 1
+       else os.path.dirname(os.path.abspath(__file__)))
 
 
 def _font(size: int = 28):
@@ -19,7 +23,11 @@ def _font(size: int = 28):
     ):
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+    try:
+        # Windows and macOS have no DejaVu; the bundled font scales.
+        return ImageFont.load_default(size=size)
+    except TypeError:  # Pillow < 10.1: fixed size, too small to OCR well
+        return ImageFont.load_default()
 
 
 def make(name: str, lines: list[str], size=(900, 600)) -> str:

@@ -1,1 +1,1 @@
-"""Hermes Organizer package (v0.1, read-only prototype)."""
+"""Hermes Organizer core: scan, propose, approve, execute, undo."""

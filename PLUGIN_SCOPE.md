@@ -1,6 +1,6 @@
 # Hermes Organizer — Plugin Packaging Scope (v0.7.0 baseline)
 
-**Status:** scope doc, 2026-11-13. Not built yet. The build starts when Adrian confirms the decisions in §8.
+**Status:** the 2026-11-13 scope, kept for its decisions (§8). The plugin, the pane and the MCP adapter are built; see [ARCHITECTURE.md](ARCHITECTURE.md) for how they work. Next on this list: the catalog PR and the Nous RFC.
 **Baseline:** standalone Python CLI (`run_scan.py`, `run_execute.py`), v0.7.0 execution + approval flow built and tested (110/110, uncommitted). Drive read via `hatch_gws_cli`, vision via Cloudflare (default) / Gemini, keyword taxonomy, confidence threshold locked at 0.60.
 
 ## 1. Goal
@@ -46,14 +46,14 @@ Modeled on CEO Pack's proven shape (`plugin.yaml` at the root, `tools.py` handle
 
 The plugin's edge over "plain Hermes with a prompt" is a **live dashboard pinned in Hermes Desktop** (top-left, by sessions) showing organizing in real time, plus the approve / verify loop.
 
-- **Status: BUILT in v0.1.0 (2026-11-14).** The panel surface was verified against the official Desktop Plugin SDK docs and the pane is built: `hermes-plugin/desktop/plugin.js` (docked left of sessions) + `hermes-plugin/dashboard/plugin_api.py` (FastAPI backend namespace) + `hermes-plugin/dashboard/manifest.json`. 20 dashboard tests pass. Still open: one live Desktop load test of the pane against the real backend before the catalog PR. If no such surface had existed, the honest fallback would have been the HTML report served locally, with the RFC asking Nous for the panel surface as part of core — not needed.
+- **Status: BUILT in v0.1.0 (2026-11-14).** The panel surface was verified against the official Desktop Plugin SDK docs and the pane is built: `hermes-plugin/desktop/plugin.js` (docked left of sessions) + `hermes-plugin/dashboard/plugin_api.py` (FastAPI backend namespace) + `hermes-plugin/dashboard/manifest.json`. 20 dashboard tests pass. The pane was driven end to end in the real Desktop app against the real backend on 2026-12-21 (demo Drive, Linux). If no such surface had existed, the honest fallback would have been the HTML report served locally, with the RFC asking Nous for the panel surface as part of core — not needed.
 - **What the dashboard shows when it exists:** live scan progress, per-file proposals with approve/reject, execution results, verification status, rollback button. It is a view over the same proposals/approvals/execution-log files — never a second source of truth.
 
 ## 5. Multi-agent adapters (after the Hermes plugin)
 
 Same core, thin wrappers. Order:
 
-1. **MCP server (first adapter):** a stdio MCP server exposing the same seven tools. Covers Claude Code, OpenClaw, and any MCP host in one move.
+1. **MCP server (first adapter), built: `run_mcp.py`.** A stdio MCP server exposing the same seven tools. Covers Claude Code, OpenClaw, and any MCP host in one move.
 2. **OpenAI GPT actions:** an OpenAPI actions schema over the same tools, for use as a GPT. (GPTs cannot hold the approval loop the same way — the approvals file stays the gate.)
 3. **T3:** adapter last — T3's plugin surface is the least mapped of the three; scope it once the MCP server exists.
 

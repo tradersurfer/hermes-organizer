@@ -1,4 +1,4 @@
-"""Tool schemas — what the LLM sees. Hermes Organizer plugin v0.1.0.
+"""Tool schemas — what the LLM sees. Hermes Organizer plugin.
 
 Each schema's description states the tool's gate in plain language,
 so the model cannot mistake a dry-run for an execution or an approval
@@ -14,9 +14,10 @@ ORGANIZER_SCAN = {
         "filename and taxonomy folder. READ-ONLY — nothing is renamed, "
         "moved, or deleted. Use 'folder' for a local path or "
         "'drive_folder_id' for Drive. Vision is a second opinion only; "
-        "with no credentials the scan runs OCR-only. Optionally writes "
-        "a scan report JSON ('report_path') and a proposals file "
-        "('proposals_path')."
+        "with no credentials the scan runs OCR-only. Leave 'report_path' "
+        "and 'proposals_path' out to save both where the Organizer pane "
+        "shows them; the result says where. If the result has a "
+        "'warning', tell the user."
     ),
     "parameters": {
         "type": "object",
@@ -27,6 +28,7 @@ ORGANIZER_SCAN = {
             "limit": {"type": "integer", "description": "Max Drive files (default 10)."},
             "vision": {"type": "string", "description": "'off' (OCR only), 'auto' (review/thin-text files only, default), or 'always'."},
             "vision_provider": {"type": "string", "description": "'cloudflare' (default) or 'gemini'."},
+            "only_new": {"type": "boolean", "description": "True = skip files an earlier only_new scan already covered and that have not changed. For repeated or scheduled scans."},
             "report_path": {"type": "string", "description": "Optional path to write the scan JSON report."},
             "proposals_path": {"type": "string", "description": "Optional path to write the proposals file."},
             "audit_log": {"type": "string", "description": "Optional JSONL audit log path."},
@@ -61,17 +63,21 @@ ORGANIZER_APPROVE = {
         "folder. It records that approval — it never invents one. "
         "Entries not listed stay approved: false. Human-review entries "
         "and unknown file IDs are refused and no approvals file is "
-        "written."
+        "written. When the user approves only some of the files, also "
+        "pass batch_proposals_path and use the returned proposals_path "
+        "for organizer_execute: a run needs every proposal in its file "
+        "approved."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "proposals_path": {"type": "string", "description": "Proposals file path."},
             "approvals_path": {"type": "string", "description": "Path to write the approvals file."},
+            "batch_proposals_path": {"type": "string", "description": "For a partial approval: new file to hold only the approved proposals. Must differ from proposals_path."},
             "approved_file_ids": {"type": "array", "items": {"type": "string"}, "description": "File IDs the user approved, exactly as listed in the proposals file. Approval is always explicit per file ID — there is no approve-all."},
             "note": {"type": "string", "description": "Short note recorded with the approval (e.g. what the user said)."},
         },
-        "required": ["proposals_path", "approvals_path"],
+        "required": ["proposals_path", "approvals_path", "approved_file_ids"],
     },
 }
 
@@ -91,7 +97,7 @@ ORGANIZER_EXECUTE = {
         "properties": {
             "proposals_path": {"type": "string", "description": "Proposals file path."},
             "approvals_path": {"type": "string", "description": "Approvals file path."},
-            "log_path": {"type": "string", "description": "Execution log path (default execution-log.jsonl)."},
+            "log_path": {"type": "string", "description": "Execution log path (default execution-log.jsonl in the Organizer data folder)."},
             "execute": {"type": "boolean", "description": "False (default) = dry-run only. True = perform the renames + moves for real, after the user's approval."},
             "root_folder_id": {"type": "string", "description": "Drive folder ID the target paths resolve from (default 'root')."},
         },
@@ -144,7 +150,7 @@ ORGANIZER_REPORT = {
     "parameters": {
         "type": "object",
         "properties": {
-            "scan_report": {"type": "string", "description": "Scan JSON path, or list of paths."},
+            "scan_report": {"type": "string", "description": "Scan JSON path from organizer_scan."},
             "image_dir": {"type": "string", "description": "Folder holding the scanned images, for thumbnails."},
             "out_path": {"type": "string", "description": "HTML report path to write."},
         },
