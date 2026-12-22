@@ -2,23 +2,29 @@
 person. Run locally with: uvicorn server.app:app"""
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import re
+import secrets
+from html import escape
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import (
-    HTMLResponse, JSONResponse, PlainTextResponse, Response)
+    HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+    Response)
 from starlette.routing import Route
 
-from . import mcp
+from . import google, mcp
 from .service import Problem, Service
 from .store import StoreError, from_env
 
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 200_000
+FLOW = "um_flow"
 _PAGE_HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex",
@@ -49,7 +55,9 @@ async def _json(request):
 
 def create_app(store=None, base_url: str | None = None) -> Starlette:
     service = Service(store or from_env(), base_url or _host())
-    page = (HERE / "review.html").read_text(encoding="utf-8")
+    page, connect_page, sorry_page = (
+        (HERE / name).read_text(encoding="utf-8")
+        for name in ("review.html", "connect.html", "sorry.html"))
     pages = {f"/{name}": (HERE / f"{name or 'home'}.html").read_text(
         encoding="utf-8") for name in ("", "privacy", "terms", "support")}
 
@@ -67,14 +75,21 @@ def create_app(store=None, base_url: str | None = None) -> Starlette:
         return HTMLResponse(page, headers=_PAGE_HEADERS)
 
     async def state(request):
-        return await _answer(service.get_status, request.path_params["ws"])
+        ws = request.path_params["ws"]
+        return await _answer(service.page_status, ws, _owner(request, ws))
 
-    async def approve(request):
+    def _owner(request, ws):
+        return request.cookies.get(service.cookie(ws))
+
+    def _from_page(request):
         # Only this site's own page may post here, from a real click.
         origin = request.headers.get("origin", "")
         kind = request.headers.get("content-type", "").split(";")[0]
-        if (urlsplit(origin).netloc != urlsplit(service.base_url).netloc
-                or kind != "application/json"):
+        return (urlsplit(origin).netloc == urlsplit(service.base_url).netloc
+                and kind == "application/json")
+
+    async def approve(request):
+        if not _from_page(request):
             return JSONResponse({"error": "Open the review page to "
                                           "approve."}, 403)
         try:
@@ -82,7 +97,64 @@ def create_app(store=None, base_url: str | None = None) -> Starlette:
         except ValueError:
             return JSONResponse({"error": "Bad request."}, 400)
         items = body.get("items") if isinstance(body, dict) else None
-        return await _answer(service.approve, request.path_params["ws"], items)
+        ws = request.path_params["ws"]
+        return await _answer(service.approve, ws, items, _owner(request, ws))
+
+    async def disconnect(request):
+        if not _from_page(request):
+            return JSONResponse({"error": "Open the review page."}, 403)
+        ws = request.path_params["ws"]
+        return await _answer(service.disconnect, ws, _owner(request, ws))
+
+    async def connect(request):
+        if not google.enabled():
+            return Response(status_code=404)
+        return HTMLResponse(connect_page, headers=_PAGE_HEADERS)
+
+    async def connect_go(request):
+        if not google.enabled():
+            return Response(status_code=404)
+        # The workspace travels in a cookie, not in Google's address bar.
+        nonce = secrets.token_urlsafe(24)
+        reply = RedirectResponse(
+            google.auth_url(service.redirect_uri, nonce), 303,
+            headers={"Cache-Control": "no-store",
+                     "Referrer-Policy": "no-referrer"})
+        reply.set_cookie(FLOW, f"{nonce}.{request.path_params['ws']}",
+                         max_age=900, path="/google", secure=True,
+                         httponly=True, samesite="lax")
+        return reply
+
+    async def callback(request):
+        asked, got = request.cookies.get(FLOW, ""), request.query_params
+        nonce, _, ws = asked.partition(".")
+        if not nonce or not hmac.compare_digest(
+                nonce.encode(), got.get("state", "").encode()):
+            return _sorry("This sign-in did not start here, or it took too "
+                          "long. Open the link from your chat again.")
+        if not got.get("code"):
+            return _sorry("Google Drive was not connected. Open the link "
+                          "from your chat to try again.")
+        picked = [p for p in got.get("picked_file_ids", "").split(",") if p]
+        try:
+            owner = await run_in_threadpool(
+                service.finish_connect, ws, got["code"], picked,
+                _owner(request, ws))
+        except Problem as exc:
+            return _sorry(str(exc))
+        except StoreError:
+            return _sorry("Saving is not working right now. Try again in a "
+                          "minute.")
+        reply = RedirectResponse(f"/review/{ws}", 303, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        reply.set_cookie(service.cookie(ws), owner, max_age=7 * 86400,
+                         secure=True, httponly=True, samesite="lax")
+        reply.delete_cookie(FLOW, path="/google")
+        return reply
+
+    def _sorry(text):
+        return HTMLResponse(sorry_page.replace("{{text}}", escape(text)),
+                            400, headers=_PAGE_HEADERS)
 
     async def _answer(fn, *args):
         try:
@@ -98,7 +170,11 @@ def create_app(store=None, base_url: str | None = None) -> Starlette:
         return JSONResponse({"ok": True, "version": mcp.VERSION})
 
     async def front(request):
-        return HTMLResponse(pages[request.url.path], headers=_PAGE_HEADERS)
+        hide = "demo" if google.enabled() else "drive"
+        text = re.sub(f"<!--{hide}-->.*?<!--/{hide}-->", "",
+                      pages[request.url.path], flags=re.S)
+        return HTMLResponse(re.sub("<!--/?(demo|drive)-->", "", text),
+                            headers=_PAGE_HEADERS)
 
     async def openai_challenge(request):
         # OpenAI checks this to prove who owns the address.
@@ -111,6 +187,9 @@ def create_app(store=None, base_url: str | None = None) -> Starlette:
         Route("/mcp", mcp_route, methods=["POST"]),
         Route("/review/{ws}", review), Route("/review/{ws}/state", state),
         Route("/review/{ws}/approve", approve, methods=["POST"]),
+        Route("/review/{ws}/disconnect", disconnect, methods=["POST"]),
+        Route("/connect/{ws}", connect), Route("/connect/{ws}/go", connect_go),
+        Route("/google/callback", callback),
     ])
 
 

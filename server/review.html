@@ -4,8 +4,8 @@
 .old{color:#a49c8b;font-size:15px;overflow-wrap:anywhere}.new{font-weight:650;overflow-wrap:anywhere}.part{display:inline-block;max-width:100%;overflow-wrap:anywhere}.where{color:#8fb0ff;font-size:15px}.tag{font-size:14px;font-weight:600;color:#7fd8a4}
 #bar{position:fixed;left:0;right:0;bottom:0;background:#0d1017;border-top:1px solid #232836;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}#bar>div{max-width:720px;margin:0 auto}
 button{width:100%;min-height:52px;border:0;border-radius:10px;background:#2f6bf0;color:#fff;font:650 18px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}button:disabled{background:#232836;color:#8b93a5;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #f2c866;outline-offset:2px}
-#say{margin-bottom:10px;color:#efe6d2}#say:empty{display:none}.err{color:#ff9d8a!important}
-</style><main><span class="badge">Demo Drive, no real files</span><h1 id="head">Loading…</h1><p id="sub"></p><div id="list"></div></main>
+#say{margin-bottom:10px;color:#efe6d2}#say:empty{display:none}#off{width:auto;min-height:44px;margin-top:34px;padding:0 16px;background:none;border:1px solid #3a4257;color:#c3bba9;font-size:16px}#off[hidden]{display:none}.err{color:#ff9d8a!important}
+</style><main><span class="badge" id="where"></span><h1 id="head">Loading…</h1><p id="sub"></p><div id="list"></div><button id="off" hidden>Disconnect Google Drive</button></main>
 <div id="bar"><div><p id="say" role="status"></p><button id="go" disabled>Tick the files you approve</button></div></div>
 <script>
 const base=location.pathname.replace(/\/$/,''),$=i=>document.getElementById(i),ticked=new Map()
@@ -18,9 +18,11 @@ const can=f=>f.status==='proposed'||f.status==='restored'
 const many=(n,w)=>n+' '+w+(n===1?'':'s')
 function button(){const n=ticked.size;$('go').disabled=busy||!n;$('go').textContent=busy?'Saving…':n?'Approve '+many(n,'file'):'Tick the files you approve'}
 function draw(s){
+ $('where').textContent=s.demo?'Demo Drive, no real files':s.connected?'Your Google Drive':'Google Drive disconnected';$('off').hidden=s.demo||!s.connected
  const open=s.files.filter(can),done=s.files.filter(f=>f.status==='verified'),ok=s.files.filter(f=>f.status==='approved')
  $('head').textContent=!s.scanned?'Nothing scanned yet':open.length?many(open.length,'file')+' waiting for your OK':'Nothing is waiting for you'
  $('sub').textContent=!s.scanned?'Ask your assistant to scan the files. They show up here.':ok.length?'Approved. Go back to your chat and say: apply the changes.':done.length&&!open.length?'All done. To put them back, say undo in your chat.':'Tick the ones you want. Approving does not move anything yet.'
+ if(s.left_out)$('sub').textContent+=' You picked more than '+s.picked+'. The other '+s.left_out+' were left alone.'
  const key=JSON.stringify(s.files);if(key===shown)return;shown=key;say('')
  const live=new Set(open.map(f=>f.file_id+f.proposal));for(const [k,v] of ticked)if(!live.has(v.file_id+v.proposal))ticked.delete(k)
  const list=$('list');list.replaceChildren()
@@ -34,5 +36,6 @@ function draw(s){
 function say(t,bad){$('say').textContent=t;$('say').className=bad?'err':''}
 async function load(){try{const r=await fetch(base+'/state'),s=await r.json();if(!r.ok){$('head').textContent='This page is not available';$('sub').textContent=s.error;return}if($('say').textContent.startsWith('Cannot reach'))say('');draw(s)}catch{say('Cannot reach the server. Trying again.',true)}}
 $('go').onclick=async()=>{busy=true;button();say('');try{const r=await fetch(base+'/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[...ticked.values()]})}),s=await r.json();if(!r.ok)say(s.error,true);else{const n=ticked.size;ticked.clear();draw(s);say(many(n,'file')+' approved. Nothing has moved yet. Go back to your chat and say: apply the changes.')}}catch{say('That did not go through. Try again.',true)}busy=false;button()}
+$('off').onclick=async()=>{busy=true;try{const r=await fetch(base+'/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),s=await r.json();if(r.ok){draw(s);say('Disconnected. Unmisfile can no longer reach your Drive.')}else say(s.error,true)}catch{say('That did not go through. Try again.',true)}busy=false;button()}
 load();setInterval(()=>{if(!busy&&!document.hidden)load()},4000)
 </script></html>
