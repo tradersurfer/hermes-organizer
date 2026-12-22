@@ -1,0 +1,7 @@
+.venv
+tests
+docs
+mock_samples
+samples
+sample_reports
+*.md
