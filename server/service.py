@@ -47,6 +47,12 @@ def _load_tools():
 tools = _load_tools()
 board = importlib.import_module(
     tools.workspace.__name__.rpartition(".")[0] + ".board")
+# The core waits a second between Drive calls to stay under Google's limit.
+# The demo Drive is a local file, so here that wait would only time out the
+# assistant. Remove this line when real Drive is connected.
+importlib.import_module(
+    board.__name__.rpartition(".")[0] + ".indexer"
+).RateLimiter.wait = lambda self: None
 
 
 def _call(name: str, args: dict, **kwargs) -> dict:

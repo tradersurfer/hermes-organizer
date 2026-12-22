@@ -147,3 +147,15 @@ def test_protocol_basics(web):
     assert web.get("/mcp").status_code == 405
     page = web.get("/review/anything")
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+
+
+def test_a_full_apply_is_quick_enough_for_a_chat(web, scanned):
+    """Assistants give up on a slow tool; ten files once took 110 seconds."""
+    import time
+    ws, status = scanned
+    approve(web, ws, [{"file_id": f["file_id"], "proposal": f["proposal"]}
+                      for f in status["files"]])
+    started = time.monotonic()
+    done, _ = call(web, "apply_changes", workspace=ws, confirm=True)
+    assert done["checked_ok"] == 10
+    assert time.monotonic() - started < 10
