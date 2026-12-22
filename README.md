@@ -1,8 +1,12 @@
 # Hermes Organizer
 
+![Hermes Organizer, a community plugin for Hermes Agent](docs/images/cover.png)
+
 Finds the unnamed images piling up in your Google Drive (`IMG_0042.jpg`, `attachment (9).jpg`, `Screenshot_2026-…`), works out what each one is, and proposes a clean name and folder. You approve the ones you want. It renames and moves exactly those, checks the result in Drive, and can put everything back.
 
 It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with a live Desktop pane, as an MCP server, or from the command line.
+
+![The Organizer pane in Hermes Desktop, previewing three changes on a demo Drive](docs/images/pane-preview.png)
 
 ## What it will never do
 

@@ -10,7 +10,7 @@ One codebase, usable as a plugin for **any** agent — T3, OpenClaw, Claude Code
 - **Hermes plugin:** the Organizer as an installable Hermes plugin (same shape as CEO Pack: `plugin.yaml` + tools + skills), submitted to the Hermes catalog.
 - **RFC / issue to Nous for core:** filed in parallel with the catalog PR, proposing the Organizer as a core Hermes capability. The plugin proves it; the RFC argues it.
 - **Multi-agent adapters after:** the same core, thin wrappers per host (see §5).
-- **PR description rule (Adrian):** structured and organized like a README/MD, with all new things listed in bullet points.
+- **PR description rule:** structured and organized like a README/MD, with all new things listed in bullet points.
 
 ## 2. Repo decision
 
@@ -42,7 +42,7 @@ Modeled on CEO Pack's proven shape (`plugin.yaml` at the root, `tools.py` handle
 - **Open design question:** CEO Pack is stdlib-only ("catalog-safe"). The Organizer core depends on pydantic, rapidocr-onnxruntime, and onnxruntime. The plugin layer must decide how those travel — declared install-time dependencies, or a thin wrapper that calls a locally installed Organizer. Decide during the build; do not silently bundle a model.
 - **Demo:** a `demo/` flow that runs the whole loop (scan → propose → approve → dry-run execute → verify → rollback) against mock samples, no real Drive, no credentials — same pattern as CEO Pack's `demo_flow.py`.
 
-## 4. Dashboard — Adrian's differentiator
+## 4. Dashboard — the differentiator
 
 The plugin's edge over "plain Hermes with a prompt" is a **live dashboard pinned in Hermes Desktop** (top-left, by sessions) showing organizing in real time, plus the approve / verify loop.
 
@@ -65,14 +65,14 @@ Filed at the same time as the catalog PR. Argues: file organization (index → c
 
 ## 7. Submission rules (standing, from CEO Pack)
 
-The hackathon is over. All future Nous submissions are **regular catalog merges only** — a human-reviewed catalog PR to `hermes-agent` with a **full 40-char commit SHA pin**. No Typeform, no X demo video for anything submitted to Nous. The PR description follows Adrian's rule: structured like a README, all new things in bullet points.
+The hackathon is over. All future Nous submissions are **regular catalog merges only** — a human-reviewed catalog PR to `hermes-agent` with a **full 40-char commit SHA pin**. No Typeform, no X demo video for anything submitted to Nous. The PR description is structured like a README, all new things in bullet points.
 
-## 8. Decisions needed from Adrian
+## 8. Decisions
 
-**Decided 2026-11-13 ~23:55 (Adrian):**
+**Decided 2026-11-13:**
 
 1. **Repo layout:** same repo — the plugin lives alongside the core in one repo (`hermes-plugin/` layer), not a separate repo.
-2. **Public vs private:** a **NEW public repo**, fresh from the public's eyes — no old history. The public repo starts at **v0.1** again. (The current private `tradersurfer/hermes-organizer` keeps its history privately; the public repo is a clean start.) **Open:** the public repo's name — `tradersurfer/hermes-organizer` is taken by the private repo, so it needs a new name or a rename of the private one. Do not create the remote until Adrian picks the name.
+2. **Public vs private:** a **NEW public repo**, fresh from the public's eyes — no old history. The public repo starts at **v0.1** again. (The current private `tradersurfer/hermes-organizer` keeps its history privately; the public repo is a clean start.) **Open:** the public repo's name — `tradersurfer/hermes-organizer` is taken by the private repo, so it needs a new name or a rename of the private one. Do not create the remote until the owner picks the name.
 3. **Dashboard:** per the recommendation — build the tools first, verify the Hermes Desktop panel surface, dashboard after the check.
 4. **Build order:** per the recommendation — Hermes plugin → catalog PR + RFC in parallel → MCP adapter → GPT actions → T3 scoping.
 

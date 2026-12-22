@@ -2,7 +2,14 @@ manifest_version: 2
 api_version: 1
 name: hermes-organizer
 version: 0.2.0
-description: Hermes Organizer — finds unnamed images in Google Drive, reads them with on-device OCR (and an optional vision model), and proposes a clean name and folder for each. Nothing is renamed or moved until you approve that exact file; every change is logged, checked against Drive, and can be undone, and nothing is ever deleted. Includes a live Hermes Desktop pane to approve, watch and undo.
+description: >-
+  Hermes Organizer cleans up the unnamed images in your Google Drive. It reads
+  each one on your own machine, suggests a clear name and the right folder, and
+  shows you every change first. Nothing moves until you approve that exact
+  file. After each run it checks Drive to make sure, and one undo puts
+  everything back. It never deletes a file. Comes with a live pane for Hermes
+  Desktop where you approve, watch and undo. A vision model for images without
+  text is optional and off until you add a key.
 author: tradersurfer93
 license: MIT
 requires_hermes: ">=0.22.3"
