@@ -1,7 +1,7 @@
-# The Tidy Organizer web server (server/). The Hermes plugin does not use
+# The Unmisfile web server (server/). The Hermes plugin does not use
 # this file: Hermes installs hermes-plugin/ on its own.
 [project]
-name = "tidy-organizer"
+name = "unmisfile"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [

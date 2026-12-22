@@ -1,4 +1,4 @@
-"""Tidy Organizer: the web server Claude and ChatGPT connect to."""
+"""Unmisfile: the web server Claude and ChatGPT connect to."""
 import json
 
 import pytest
@@ -9,7 +9,7 @@ from starlette.testclient import TestClient  # noqa: E402
 from server.app import create_app  # noqa: E402
 from server.store import MemoryStore, key_for  # noqa: E402
 
-BASE = "https://tidy.test"
+BASE = "https://unmisfile.test"
 
 
 @pytest.fixture
@@ -175,11 +175,11 @@ def test_site_pages_and_packages_agree(web):
     assert len(ui["displayName"]) <= 30 and len(ui["shortDescription"]) <= 30
     for icon in (ui["logo"], ui["composerIcon"]):
         assert (root / "openai" / icon).is_file()
-    assert (load("claude/.mcp.json")["mcpServers"]["tidy-organizer"]["url"]
+    assert (load("claude/.mcp.json")["mcpServers"]["unmisfile"]["url"]
             == load("openai/mcp.json")["url"] == ui["websiteURL"] + "mcp")
     from server.mcp import VERSION
     assert (VERSION == ours["version"]
             == load("claude/.claude-plugin/plugin.json")["version"])
-    skill = (root / "claude/skills/tidy-files/SKILL.md").read_text("utf-8")
-    assert skill == (root / "openai/skills/tidy-files/SKILL.md").read_text("utf-8")
+    skill = (root / "claude/skills/unmisfile/SKILL.md").read_text("utf-8")
+    assert skill == (root / "openai/skills/unmisfile/SKILL.md").read_text("utf-8")
     assert "hermes" not in skill.lower()

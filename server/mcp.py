@@ -14,7 +14,7 @@ VERSION = "0.1.0"
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
 INSTRUCTIONS = (
-    "Tidy Organizer gives unnamed images a clear name and the right folder. "
+    "Unmisfile gives unnamed images a clear name and the right folder. "
     "Right now it works on a demo Drive with made-up files; say so to the "
     "user, and never say it touched their real Drive. Order: start_demo, "
     "scan_files, show the user each old name, new name and folder, give them "
@@ -91,8 +91,8 @@ def handle(service, message) -> dict | None:
             "protocolVersion": (asked if asked in PROTOCOL_VERSIONS
                                 else PROTOCOL_VERSIONS[0]),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "tidy-organizer",
-                           "title": "Tidy Organizer", "version": VERSION},
+            "serverInfo": {"name": "unmisfile",
+                           "title": "Unmisfile", "version": VERSION},
             "instructions": INSTRUCTIONS})
     if method == "ping":
         return _result(request_id, {})

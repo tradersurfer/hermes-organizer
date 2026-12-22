@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "tidy-organizer",
+  "name": "unmisfile",
   "version": "0.1.0",
   "description": "Gives unnamed images a clear name and the right folder. Your assistant suggests, you approve each file on a review page, and only then does anything move. This version runs on a demo Drive with made-up files.",
   "author": {
     "name": "tradersurfer",
     "url": "https://github.com/tradersurfer"
   },
-  "homepage": "https://tidy-organizer.vercel.app/",
+  "homepage": "https://unmisfile.vercel.app/",
   "repository": "https://github.com/tradersurfer/hermes-organizer",
   "license": "MIT",
   "keywords": [
@@ -21,9 +21,9 @@
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Tidy Organizer",
+        "displayName": "Unmisfile",
         "shortDescription": "Clear names, right folders",
-        "longDescription": "Tidy Organizer reads the text in unnamed images, such as receipts, invoices, contracts and screenshots, and suggests a clear name and a folder for each.\n\nYou stay in charge. Every suggestion waits on a review page until you tick it. Only approved files are renamed and moved, each one is checked afterwards, and one request puts everything back. Nothing is ever deleted.\n\nLimitations: this version works on a private demo Drive with 10 made-up images. It does not connect to your own Google Drive yet.",
+        "longDescription": "Unmisfile reads the text in unnamed images, such as receipts, invoices, contracts and screenshots, and suggests a clear name and a folder for each.\n\nYou stay in charge. Every suggestion waits on a review page until you tick it. Only approved files are renamed and moved, each one is checked afterwards, and one request puts everything back. Nothing is ever deleted.\n\nLimitations: this version works on a private demo Drive with 10 made-up images. It does not connect to your own Google Drive yet.",
         "developerName": "tradersurfer",
         "category": "Productivity",
         "capabilities": [
@@ -33,12 +33,12 @@
           "Check every move",
           "Undo the last run"
         ],
-        "websiteURL": "https://tidy-organizer.vercel.app/",
-        "supportURL": "https://tidy-organizer.vercel.app/support",
-        "privacyPolicyURL": "https://tidy-organizer.vercel.app/privacy",
-        "termsOfServiceURL": "https://tidy-organizer.vercel.app/terms",
+        "websiteURL": "https://unmisfile.vercel.app/",
+        "supportURL": "https://unmisfile.vercel.app/support",
+        "privacyPolicyURL": "https://unmisfile.vercel.app/privacy",
+        "termsOfServiceURL": "https://unmisfile.vercel.app/terms",
         "defaultPrompt": [
-          "Start the Tidy Organizer demo",
+          "Start the Unmisfile demo",
           "Show me where every file stands",
           "Put the files back"
         ],
@@ -47,7 +47,7 @@
         "composerIcon": "./assets/composer-icon.png",
         "logo": "./assets/logo.png"
       },
-      "onboardingSkill": "./skills/tidy-files/SKILL.md",
+      "onboardingSkill": "./skills/unmisfile/SKILL.md",
       "publication": {
         "countries": [
           "US"

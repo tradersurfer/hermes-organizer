@@ -1,12 +1,12 @@
-# Tidy Organizer for ChatGPT
+# Unmisfile for ChatGPT
 
 Gives unnamed images a clear name and the right folder. Your assistant suggests, you approve each file on a review page, and only then does anything move. This version runs on a demo Drive with made-up files.
 
 ## Try it
 
-On the ChatGPT website, open Plugins, add a custom MCP server with the address `https://tidy-organizer.vercel.app/mcp`, and choose no authentication. Some accounts must turn on developer mode in Settings first.
+On the ChatGPT website, open Plugins, add a custom MCP server with the address `https://unmisfile.vercel.app/mcp`, and choose no authentication. Some accounts must turn on developer mode in Settings first.
 
-Then say: "Start the Tidy Organizer demo."
+Then say: "Start the Unmisfile demo."
 
 ## What works and what does not
 
@@ -14,4 +14,4 @@ Then say: "Start the Tidy Organizer demo."
 - **Not yet:** your own Google Drive, and sign-in.
 - **Good to know:** anyone with a demo's review link can approve that demo. The version that uses real files will need a sign-in.
 
-Demo data is removed after 7 days without use. See [privacy](https://tidy-organizer.vercel.app/privacy).
+Demo data is removed after 7 days without use. See [privacy](https://unmisfile.vercel.app/privacy).

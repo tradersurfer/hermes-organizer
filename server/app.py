@@ -1,4 +1,4 @@
-"""Tidy Organizer over the web: /mcp for the assistants, /review for the
+"""Unmisfile over the web: /mcp for the assistants, /review for the
 person. Run locally with: uvicorn server.app:app"""
 from __future__ import annotations
 

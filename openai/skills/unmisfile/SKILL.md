@@ -1,11 +1,11 @@
 ---
-name: tidy-files
-description: Tidy up unnamed images with Tidy Organizer. Use when the user wants to rename or sort images, receipts or screenshots, or asks to try, check, apply or undo Tidy Organizer.
+name: unmisfile
+description: Sort out unnamed images with Unmisfile. Use when the user wants to rename or sort images, receipts or screenshots, or asks to try, check, apply or undo Unmisfile.
 ---
 
-# Tidy files
+# Unmisfile
 
-Tidy Organizer reads the text in images and suggests a clear name and a folder for each. The user approves each file. Only then does it move.
+Unmisfile reads the text in images and suggests a clear name and a folder for each. The user approves each file. Only then does it move.
 
 **This version uses a demo Drive with 10 made-up images.** Say so at the start. Never say you touched the user's own Drive or files. If they ask for their own Drive, tell them it is not connected yet and offer the demo.
 
