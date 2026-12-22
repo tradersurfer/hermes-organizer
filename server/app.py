@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import (
+    HTMLResponse, JSONResponse, PlainTextResponse, Response)
 from starlette.routing import Route
 
 from . import mcp
@@ -49,7 +50,8 @@ async def _json(request):
 def create_app(store=None, base_url: str | None = None) -> Starlette:
     service = Service(store or from_env(), base_url or _host())
     page = (HERE / "review.html").read_text(encoding="utf-8")
-    home = (HERE / "home.html").read_text(encoding="utf-8")
+    pages = {f"/{name}": (HERE / f"{name or 'home'}.html").read_text(
+        encoding="utf-8") for name in ("", "privacy", "terms", "support")}
 
     async def mcp_route(request):
         try:
@@ -96,10 +98,16 @@ def create_app(store=None, base_url: str | None = None) -> Starlette:
         return JSONResponse({"ok": True, "version": mcp.VERSION})
 
     async def front(request):
-        return HTMLResponse(home, headers=_PAGE_HEADERS)
+        return HTMLResponse(pages[request.url.path], headers=_PAGE_HEADERS)
+
+    async def openai_challenge(request):
+        # OpenAI checks this to prove who owns the address.
+        token = os.environ.get("TIDY_OPENAI_CHALLENGE")
+        return PlainTextResponse(token) if token else Response(status_code=404)
 
     return Starlette(routes=[
-        Route("/", front), Route("/healthz", health),
+        *(Route(path, front) for path in pages), Route("/healthz", health),
+        Route("/.well-known/openai-apps-challenge", openai_challenge),
         Route("/mcp", mcp_route, methods=["POST"]),
         Route("/review/{ws}", review), Route("/review/{ws}/state", state),
         Route("/review/{ws}/approve", approve, methods=["POST"]),

@@ -1,0 +1,14 @@
+{
+  "name": "tidy-organizer",
+  "description": "Tidy Organizer for Claude",
+  "owner": {
+    "name": "tradersurfer"
+  },
+  "plugins": [
+    {
+      "name": "tidy-organizer",
+      "source": "./claude",
+      "description": "Gives unnamed images a clear name and the right folder. Your assistant suggests, you approve each file on a review page, and only then does anything move. This version runs on a demo Drive with made-up files."
+    }
+  ]
+}

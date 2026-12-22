@@ -1,0 +1,18 @@
+{
+  "name": "tidy-organizer",
+  "displayName": "Tidy Organizer",
+  "version": "0.1.0",
+  "description": "Gives unnamed images a clear name and the right folder. Your assistant suggests, you approve each file on a review page, and only then does anything move. This version runs on a demo Drive with made-up files.",
+  "author": {
+    "name": "tradersurfer"
+  },
+  "license": "MIT",
+  "documentationUrl": "https://tidy-organizer.vercel.app/",
+  "supportUrl": "https://tidy-organizer.vercel.app/support",
+  "privacyPolicyUrl": "https://tidy-organizer.vercel.app/privacy",
+  "network": {
+    "hosts": [
+      "tidy-organizer.vercel.app"
+    ]
+  }
+}

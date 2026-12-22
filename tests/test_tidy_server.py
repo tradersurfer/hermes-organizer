@@ -159,3 +159,27 @@ def test_a_full_apply_is_quick_enough_for_a_chat(web, scanned):
     done, _ = call(web, "apply_changes", workspace=ws, confirm=True)
     assert done["checked_ok"] == 10
     assert time.monotonic() - started < 10
+
+
+def test_site_pages_and_packages_agree(web):
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for path in ("/", "/privacy", "/terms", "/support"):
+        assert web.get(path).status_code == 200
+    assert web.get("/.well-known/openai-apps-challenge").status_code == 404
+
+    def load(name):
+        return json.loads((root / name).read_text(encoding="utf-8"))
+    ours = load("openai/plugin.json")
+    ui = ours["extensions"]["com.openai"]["interface"]
+    assert len(ui["displayName"]) <= 30 and len(ui["shortDescription"]) <= 30
+    for icon in (ui["logo"], ui["composerIcon"]):
+        assert (root / "openai" / icon).is_file()
+    assert (load("claude/.mcp.json")["mcpServers"]["tidy-organizer"]["url"]
+            == load("openai/mcp.json")["url"] == ui["websiteURL"] + "mcp")
+    from server.mcp import VERSION
+    assert (VERSION == ours["version"]
+            == load("claude/.claude-plugin/plugin.json")["version"])
+    skill = (root / "claude/skills/tidy-files/SKILL.md").read_text("utf-8")
+    assert skill == (root / "openai/skills/tidy-files/SKILL.md").read_text("utf-8")
+    assert "hermes" not in skill.lower()
