@@ -35,6 +35,7 @@
 
 - When the vision provider's daily allowance runs out mid-scan, the scan stops calling it, finishes on OCR, and says how many files missed their second look.
 - Needs Hermes 0.22.3 or newer, for the Google sign-in.
+- The demo scripts start from any Python 3 and find the packages Hermes installed.
 - Vision keys are read through Hermes's secret scope.
 - Tools send the agent a short excerpt of the text read from each image. The report file keeps all of it.
 - An undo uses up the approval: the pane asks again before moving that file.

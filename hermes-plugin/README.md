@@ -36,7 +36,7 @@ ORGANIZER_DRIVE_CHANNEL=demo
 
 The pane shows a "Demo Drive" badge while this is on. Remove the two lines to go back to the real one. `demo/demo_flow.py` runs the whole loop in a terminal instead.
 
-The script needs the plugin's Python packages (`requirements.txt`) in the Python that runs it.
+Any Python 3 can start the script. It finds the packages Hermes installed for the plugin; from a plain checkout, install `requirements.txt` first.
 
 ## Connect Google Drive
 

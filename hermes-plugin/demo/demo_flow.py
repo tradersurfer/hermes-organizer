@@ -15,6 +15,7 @@ must only approve after the user's explicit yes on the exact items.
 """
 from __future__ import annotations
 
+import glob
 import importlib.util
 import json
 import os
@@ -24,6 +25,38 @@ import tempfile
 
 DEMO_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(DEMO_DIR)
+
+
+def hermes_python(plugin_dir=PLUGIN_DIR):
+    """The Python of the Hermes environment that has the OCR package, or
+    None. Hermes installs plugin packages there, not next to the plugin."""
+    home = os.path.dirname(os.path.dirname(os.path.abspath(plugin_dir)))
+    found = []
+    for venv in glob.glob(os.path.join(
+            glob.escape(home), "installs", "*", "environments", "*", "venv")):
+        root = glob.escape(venv)
+        has_ocr = any(glob.glob(os.path.join(root, *lib, "site-packages",
+                                             "rapidocr_onnxruntime"))
+                      for lib in (("lib", "python*"), ("Lib",)))
+        for exe in (os.path.join(venv, "bin", "python"),
+                    os.path.join(venv, "Scripts", "python.exe")):
+            if has_ocr and os.path.exists(exe):
+                found.append(exe)
+    return max(found, default=None,
+               key=lambda exe: os.path.getmtime(os.path.dirname(os.path.dirname(exe))))
+
+
+def use_hermes_python():
+    """Run this script again in Hermes's environment when this Python has
+    no OCR package. Does nothing when it does, or when there is none."""
+    if (importlib.util.find_spec("rapidocr_onnxruntime")
+            or os.environ.get("HERMES_ORGANIZER_DEMO_RERUN")):
+        return
+    python = hermes_python()
+    if python:
+        raise SystemExit(subprocess.call(
+            [python, *sys.argv],
+            env={**os.environ, "HERMES_ORGANIZER_DEMO_RERUN": "1"}))
 
 
 def load_tools():
@@ -58,6 +91,7 @@ def _call(tools, fn_name, args):
 
 
 def main() -> int:
+    use_hermes_python()
     tools = load_tools()
     execution = tools._execution
     demo_drive = importlib.import_module(

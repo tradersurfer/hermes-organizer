@@ -24,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from demo_flow import load_tools, make_samples  # noqa: E402
+from demo_flow import load_tools, make_samples, use_hermes_python  # noqa: E402
 
 INBOX = "demo-inbox"
 
@@ -34,6 +34,7 @@ def main() -> int:
     ap.add_argument("--data-dir", required=True,
                     help="Folder for the demo. Use an empty one.")
     args = ap.parse_args()
+    use_hermes_python()
     data_dir = os.path.abspath(args.data_dir)
     state_path = os.path.join(data_dir, "demo-drive.json")
     if (os.path.isdir(data_dir) and os.listdir(data_dir)
