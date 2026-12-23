@@ -22,10 +22,10 @@ second lock, not the only one):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
-import tempfile
 
 # ---------------------------------------------------------------- core import
 
@@ -48,13 +48,14 @@ _IN_CHECKOUT = (
 _CORE_ERROR: str | None = None
 _CORE = None
 workspace = None
+settings = None
 try:
     if _IN_CHECKOUT:
         if _REPO_ROOT not in sys.path:
             sys.path.insert(0, _REPO_ROOT)
         from hermes_organizer import (  # noqa: E402
             board, drive_channel, execution as _execution, local_drive,
-            workspace)
+            settings, workspace)
         from hermes_organizer.guards import credential_problem  # noqa: E402
         from hermes_organizer.indexer import DriveIndexer  # noqa: E402
         from hermes_organizer.ocr import VisionBridge  # noqa: E402
@@ -69,7 +70,7 @@ try:
     else:
         from .hermes_organizer import (
             board, drive_channel, execution as _execution, local_drive,
-            workspace)
+            settings, workspace)
         from .hermes_organizer.guards import credential_problem
         from .hermes_organizer.indexer import DriveIndexer
         from .hermes_organizer.ocr import VisionBridge
@@ -91,14 +92,10 @@ except ImportError as exc:  # pragma: no cover - import failure path
 
 # ---------------------------------------------------------------- config
 
-CONFIG = {
-    # Manifest defaults. __init__.py overwrites these from the host's
-    # settings; call args override per call. confidence_threshold is
-    # deliberately NOT here — it is locked at 0.60 in the core's
-    # taxonomy.py and never read from config.
-    "vision_provider": "cloudflare",
-    "approval_required": True,
-}
+# Settings are read for the running profile at the moment of each call
+# (core ``settings.py``), never cached here: one gateway can serve several
+# profiles. confidence_threshold is locked at 0.60 in the core's
+# taxonomy.py and never read from settings.
 
 # ---------------------------------------------------------------- helpers
 
@@ -169,16 +166,21 @@ def _where(store: dict | None) -> dict:
     return {"place": "drive"}
 
 
-def _vision_bridge(provider: str):
+def _vision_bridge():
     """Build a VisionBridge, or return (None, note) when unusable.
 
-    A bridge with no credentials is not an error — the scan runs
-    OCR-only and says so. A bad provider name is an error.
+    Vision is off until the user picks a provider in the plugin's
+    settings. Off, or a provider with no keys, is not an error — the
+    scan runs OCR-only and says so.
     """
+    provider = settings.vision_provider()
+    if provider == "off":
+        return None, ("vision is off — OCR only. The user can turn it on "
+                      "in the plugin's settings (vision_provider)")
     try:
         bridge = VisionBridge(provider=provider)
     except ValueError as exc:
-        return None, f"invalid vision provider: {exc}"
+        return None, f"vision unusable — OCR only ({exc})"
     if not bridge.available():
         names = ("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID"
                  if bridge.provider == "cloudflare" else "GEMINI_API_KEY")
@@ -233,6 +235,135 @@ def _compact(result) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- approval
+
+# Tools whose real run changes the user's files. Each real run is put to
+# the user by Hermes's own approval prompt (the ``pre_tool_call`` hook in
+# __init__.py), whatever the agent did before: the agent can record an
+# approval with organizer_approve, but it cannot answer this prompt.
+# Teknium's review of NousResearch/hermes-agent#174458, item 1.
+APPROVAL_TOOLS = ("organizer_execute", "organizer_rollback")
+_PROMPT_LINES = 25
+# Set by register() once the hook is in place. Inside Hermes, a real run
+# from chat is refused without it; the Desktop page's own buttons are the
+# user's yes and pass ``approved_in_pane=True``.
+APPROVAL_HOOK_REGISTERED = False
+
+
+def _unasked_run_refusal(kwargs: dict) -> str | None:
+    """Why a real run may not go ahead here, or None."""
+    if kwargs.get("approved_in_pane") is True:
+        return None
+    if settings is not None and settings.bound() and not APPROVAL_HOOK_REGISTERED:
+        return ("This Hermes could not register the Organizer's approval "
+                "prompt, so real runs from chat are off. Approve and run "
+                "from the Organizer page in Hermes Desktop instead. Nothing "
+                "was renamed or moved.")
+    return None
+
+
+def _bare_tool_name(tool_name) -> str:
+    name = str(tool_name or "")
+    for sep in (":", "."):
+        name = name.rsplit(sep, 1)[-1]
+    return name
+
+
+def _folder_label(store: dict | None, folder_id: str) -> str:
+    if store:
+        try:
+            rel = local_drive._folder_rel(folder_id)  # noqa: SLF001
+        except Exception:  # noqa: BLE001 - a label only
+            return "its folder before the run"
+        return os.path.join(store["root"], rel) if rel else store["root"]
+    return "its folder before the run"
+
+
+def _describe_run(args: dict) -> tuple[list[str], str, str]:
+    """(lines, digest, place) for a real organizer_execute call: exactly
+    the approved entries the run is bound to, from the files it reads."""
+    proposals_doc = load_proposals(_path(args, "proposals_path"))
+    approvals_doc = load_approvals(_path(args, "approvals_path"))
+    store = proposals_doc.get("store")
+    entries = [e for e in approvals_doc.get("proposals", [])
+               if e.get("approved") is True and e.get("proposal_hash")]
+    lines = [f"{e.get('original_name')} -> {e.get('proposed_filename')} "
+             f"(into {e.get('target_folder_path')})" for e in entries]
+    digest = hashlib.sha256("\n".join(sorted(
+        e["proposal_hash"] for e in entries)).encode()).hexdigest()[:16]
+    place = (f"in {store['root']} on this computer" if store
+             else "in Google Drive")
+    return lines, digest, place
+
+
+def _describe_undo(args: dict) -> tuple[list[str], str, str]:
+    """(lines, digest, place) for a real organizer_rollback call: every
+    change still in force in the log, newest first, as it will be undone."""
+    records = _execution.load_log(_path(args, "log_path"))
+    store = local_drive.store_of_log(records)
+    active = list(reversed(_execution.active_records(records)))
+    lines = []
+    for r in active:
+        parents = r.get("original_parent_ids") or []
+        where = (_folder_label(store, parents[0]) if parents
+                 else "its folder before the run")
+        lines.append(f"{r.get('new_name')} -> {r.get('original_name')} "
+                     f"(back to {where})")
+    digest = hashlib.sha256("\n".join(
+        f"{r.get('file_id')}|{r.get('proposal_hash')}|{r.get('timestamp')}"
+        for r in active).encode()).hexdigest()[:16]
+    place = (f"in {store['root']} on this computer" if store
+             else "in Google Drive")
+    return lines, digest, place
+
+
+def approval_request(tool_name, args) -> dict | None:
+    """The ``pre_tool_call`` answer for one tool call, or None.
+
+    A real run (``execute: true``) of organizer_execute or
+    organizer_rollback gets ``{"action": "approve"}``: Hermes asks the
+    user, showing every old name, new name and folder, and runs the call
+    only on their yes. The rule key carries a digest of this exact
+    operation, so an "always" answer can never cover a different set of
+    files. A dry run, and every other tool, gets None. A plan that cannot
+    be read is blocked rather than waved through.
+    """
+    name = _bare_tool_name(tool_name)
+    if name not in APPROVAL_TOOLS or _CORE is None:
+        return None
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if not isinstance(args, dict) or args.get("execute", False) is False:
+        return None
+    try:
+        if name == "organizer_execute":
+            lines, digest, place = _describe_run(args)
+            head = (f"Hermes Organizer wants to rename and move "
+                    f"{len(lines)} file(s) {place}:")
+        else:
+            lines, digest, place = _describe_undo(args)
+            head = (f"Hermes Organizer wants to undo {len(lines)} "
+                    f"change(s) {place}:")
+    except Exception as exc:  # noqa: BLE001 - fail closed, never wave through
+        return {"action": "block", "message": (
+            f"Hermes Organizer could not read what {name} would change, so "
+            f"it did not run ({exc}). Nothing was renamed or moved.")}
+    if not lines:
+        # Nothing to change: the tool itself refuses, with no write.
+        return None
+    shown = lines[:_PROMPT_LINES]
+    more = len(lines) - len(shown)
+    message = "\n".join([head, *(f"  {line}" for line in shown)]
+                        + ([f"  ...and {more} more"] if more else [])
+                        + ["Nothing is deleted, and one undo puts every "
+                           "file back."])
+    return {"action": "approve", "message": message,
+            "rule_key": f"hermes-organizer:{name}:{digest}"}
+
+
 # ---------------------------------------------------------------- tools
 
 
@@ -266,7 +397,11 @@ def organizer_scan(args, **kwargs) -> str:
         if vision_mode not in ("off", "auto", "always"):
             return _err("vision must be 'off', 'auto', or 'always'.")
         only_new = _flag(parsed, "only_new")
-        provider = parsed.get("vision_provider", CONFIG["vision_provider"])
+        if "vision_provider" in parsed:
+            return _err("The vision provider is a plugin setting the user "
+                        "chooses, not a tool argument. Leave "
+                        "'vision_provider' out; pass vision: 'off' to scan "
+                        "without it.")
         report_path = _path(parsed, "report_path")
         proposals_path = _path(parsed, "proposals_path")
         if not report_path and not proposals_path and workspace.is_managed():
@@ -280,10 +415,9 @@ def organizer_scan(args, **kwargs) -> str:
         vision = None
         vision_note = "Vision: off (OCR only — nothing is sent anywhere)"
         if vision_mode != "off":
-            vision, note = _vision_bridge(provider)
-            if vision is None and note.startswith("invalid"):
-                return _err(note)
-            vision_note = f"Vision: {vision_mode} ({note or provider})"
+            vision, note = _vision_bridge()
+            vision_note = (f"Vision: {vision_mode} ({getattr(vision, 'provider', 'on')})"
+                           if vision is not None else f"Vision: {note}")
 
         seen = (workspace.SeenFiles(
             os.path.join(workspace.data_dir(), workspace.SEEN_FILE))
@@ -305,8 +439,11 @@ def organizer_scan(args, **kwargs) -> str:
         audit_log = _path(parsed, "audit_log")
         store = look_only = None
         if drive_folder_id:
-            download_dir = parsed.get("download_dir") or tempfile.mkdtemp(
-                prefix="hermes-organizer-drive-")
+            # Working copies stay inside the plugin's data folder too.
+            download_dir = (_path(parsed, "download_dir")
+                            or workspace.subfolder("drive-copies",
+                                                   workspace.stamp()))
+            os.makedirs(download_dir, exist_ok=True)
             limit = int(parsed.get("limit", 10))
             results = scan_drive_sample(
                 DriveIndexer(), download_dir, limit, audit_log,
@@ -503,6 +640,9 @@ def organizer_execute(args, **kwargs) -> str:
                 "note": "Dry-run only — nothing was renamed, moved, or "
                         "created. Pass execute: true to perform this plan.",
             })
+        refusal = _unasked_run_refusal(kwargs)
+        if refusal:
+            return _err(refusal)
         activity = workspace.Activity("execute")
         activity.update(source=proposals_doc.get("source"))
 
@@ -590,6 +730,10 @@ def organizer_rollback(args, **kwargs) -> str:
         if not log_path:
             return _err("Pass 'log_path'.")
         do_execute = _flag(parsed, "execute")
+        if do_execute:
+            refusal = _unasked_run_refusal(kwargs)
+            if refusal:
+                return _err(refusal)
         records = _execution.load_log(log_path)
         store = local_drive.store_of_log(records)
         token = (_execution.mint_write_token(_execution.hashes_of(

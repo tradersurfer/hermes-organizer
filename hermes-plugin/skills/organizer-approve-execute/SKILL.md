@@ -13,6 +13,7 @@ Use `organizer_approve` then `organizer_execute`. The gates are the point; never
 - A re-scan changes the proposals, the hashes change, and the old approval is refused as stale. Approval binds to ONE scan's proposals: never re-scan between approval and execution.
 - `organizer_execute` is a dry-run by default. Read the dry-run plan and check it matches the approved plan exactly (same files, same names, same folder, zero refusals) before passing `execute: true`.
 - Pass `execute: true` only after the user's explicit yes on that exact plan. A casual ack or reaction is never a yes.
+- A call with `execute: true` (a run, or an undo with `organizer_rollback`) opens Hermes's own approval prompt, listing every old name, new name and folder. Only the user can answer it. Tell them it is coming. If they say no, nothing changed: do not retry by another route, and ask what they want instead.
 - If any item is missing, changed, renamed, or outside the approved folder, stop that item and report it. Do not execute the rest on a guess.
 - If a run stops partway, the error says how many files were already changed. Report that number, and do not re-run until the user has seen it.
 - With `place: "computer"` these are real files on the user's own computer. Name the folder when you ask for their yes, and leave `log_path` out: each folder has its own log.

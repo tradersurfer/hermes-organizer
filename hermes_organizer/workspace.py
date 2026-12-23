@@ -3,12 +3,21 @@
 Both sides must agree on it, or the page stays empty while the tools
 work. In order:
 
-1. ``ORGANIZER_DATA_DIR``, when set.
-2. Inside Hermes: ``<HERMES_HOME>/plugin-data/hermes-organizer/``, the
-   per-plugin folder that survives plugin updates.
+1. Inside Hermes: ``<profile home>/plugin-data/hermes-organizer/``, the
+   per-plugin folder that survives plugin updates. Hermes resolves it
+   for the active profile on every call, so each profile has its own.
+   No environment variable can move it: a gateway shares one
+   environment among all its profiles.
+2. Outside Hermes: ``ORGANIZER_DATA_DIR``, when set.
 3. Otherwise the current directory (the standalone CLI).
 
 While the page's demo is on, both use a practice folder inside it.
+
+Every file the tools write for themselves (scan reports, proposals,
+approvals, logs, working copies, HTML reports, OCR models) goes through
+``safe_path``, which refuses anything that would land outside this
+folder. The only other place anything is written is the user's own
+scanned folder, and only by an approved run (see ``local_drive``).
 """
 from __future__ import annotations
 
@@ -41,8 +50,8 @@ def _hermes_data_dir() -> str | None:
 
 def base_dir() -> str:
     """The data folder for real files."""
-    return (os.environ.get("ORGANIZER_DATA_DIR")
-            or _hermes_data_dir() or os.getcwd())
+    return (_hermes_data_dir() or os.environ.get("ORGANIZER_DATA_DIR")
+            or os.getcwd())
 
 
 def _demo_folder() -> str | None:
@@ -84,20 +93,66 @@ def data_dir() -> str:
 
 def is_managed() -> bool:
     """True when there is a dedicated data folder (not just the cwd)."""
-    return bool(os.environ.get("ORGANIZER_DATA_DIR") or _hermes_data_dir())
+    return bool(_hermes_data_dir() or os.environ.get("ORGANIZER_DATA_DIR"))
+
+
+class OutsideDataFolder(ValueError):
+    """A path that would read or write outside the plugin's data folder."""
+
+
+def _inside(path: str, root: str) -> bool:
+    path, root = os.path.normcase(path), os.path.normcase(root)
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def safe_path(path: str, *, root: str | None = None) -> str:
+    """``path`` inside the data folder, or refuse it.
+
+    A name such as ``proposals.json`` or ``runs/proposals.json`` lands in
+    the data folder. Refused: ``..`` anywhere, a path through a symbolic
+    link that leads out of the folder, and an absolute path. An absolute
+    path is accepted only when it already names a place inside the data
+    folder (the pane and the tools' own answers hand those back), so it
+    can never point at a file such as Hermes's ``config.yaml``.
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise OutsideDataFolder("a file name is required")
+    if "\x00" in path:
+        raise OutsideDataFolder("refused a path with a NUL character")
+    # Names land in the current data folder (the practice one while the
+    # demo is on); the limit is the plugin's whole data folder.
+    here = os.path.realpath(root or data_dir())
+    base = os.path.realpath(root or base_dir())
+    parts = path.replace("\\", "/").split("/")
+    if ".." in parts:
+        raise OutsideDataFolder(
+            f"refused {path!r}: '..' is not allowed. Use a name inside the "
+            "Organizer's data folder.")
+    if os.path.isabs(path) or os.path.splitdrive(path)[0]:
+        candidate = os.path.realpath(path)
+        if not _inside(candidate, base):
+            raise OutsideDataFolder(
+                f"refused {path!r}: the Organizer only writes inside its "
+                f"own data folder ({base}). Pass a file name instead.")
+        return candidate
+    candidate = os.path.realpath(os.path.join(here, path))
+    if not _inside(candidate, base):
+        raise OutsideDataFolder(
+            f"refused {path!r}: it leads outside the Organizer's data "
+            "folder through a symbolic link.")
+    return candidate
 
 
 def resolve(path: str) -> str:
-    """Put a bare file name in the data folder; leave real paths alone.
+    """``safe_path`` for a path argument from the agent or the pane."""
+    return safe_path(path)
 
-    An agent that passes ``proposals.json`` means "the usual place". Left
-    to the process's working directory, the page would never see it.
-    """
-    if not path or not is_managed():
-        return path
-    if os.path.isabs(path) or os.path.dirname(path):
-        return path
-    return os.path.join(data_dir(), path)
+
+def subfolder(*names: str) -> str:
+    """A folder inside the data folder, created when missing."""
+    folder = safe_path(os.path.join(*names))
+    os.makedirs(folder, exist_ok=True)
+    return folder
 
 
 _HOME_FOLDERS = ("Downloads", "Desktop", "Documents", "Pictures")

@@ -75,7 +75,7 @@ def test_manifest_parses_and_lists_seven_tools():
     with open(os.path.join(PLUGIN_DIR, "plugin.yaml"), encoding="utf-8") as fh:
         manifest = yaml.safe_load(fh)
     assert manifest["name"] == "hermes-organizer"
-    assert manifest["version"] == "0.3.1"
+    assert manifest["version"] == "0.4.0"
     assert manifest["author"] == "tradersurfer93"
     assert manifest["license"] == "MIT"
     assert manifest["requires_hermes"] == ">=0.22.3"
@@ -98,12 +98,18 @@ def test_manifest_deps_are_bounded_and_config_defaults():
         manifest = yaml.safe_load(fh)
     # Catalog rule 10: no bare floors — every dep needs an upper bound.
     for dep in manifest["python_dependencies"]:
-        assert ">=" in dep and ",<" in dep, f"unbounded dep: {dep}"
+        assert "==" in dep or (">=" in dep and ",<" in dep), \
+            f"unbounded dep: {dep}"
     assert any("pydantic" in d for d in manifest["python_dependencies"])
-    assert any("rapidocr-onnxruntime" in d
+    # rapidocr-onnxruntime stops below Python 3.13; Hermes runs on 3.14.
+    assert "rapidocr==3.10.1" in manifest["python_dependencies"]
+    assert any(d.startswith("onnxruntime>=1.24")
                for d in manifest["python_dependencies"])
+    assert not any("rapidocr-onnxruntime" in d
+                   for d in manifest["python_dependencies"])
     config = manifest["config_schema"]
-    assert config["vision_provider"]["default"] == "cloudflare"
+    # Off until the user turns it on (Teknium's recommendation).
+    assert config["vision_provider"]["default"] == "off"
     assert config["approval_required"]["default"] is True
     assert config["confidence_threshold"]["default"] == "0.60"
     assert "not user-lowerable" in config["confidence_threshold"]["description"]

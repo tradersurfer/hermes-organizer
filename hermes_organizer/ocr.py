@@ -1,46 +1,47 @@
-"""OCR + vision layer for Hermes Organizer v0.3.
+"""OCR + vision layer for Hermes Organizer.
 
-Live: local RapidOCR (ONNX, runs on CPU, no key, no cloud).
-Live: Gemini vision bridge (VisionBridge) on the Google Gemini API free
-tier — stdlib urllib only, no SDK. Key from GEMINI_API_KEY (fallback
-VISION_API_KEY), sent only as the x-goog-api-key header; when no env key
-is set, the bridge falls back to the stored custom.gemini connector
-credential via the authd surrogate (placed as ?key= by
-dynamic_credentials, swapped for the real key on egress). The key or
-surrogate is never logged or stored. Vision is a second opinion used
-only for files OCR leaves in review (or with very thin OCR text), or on
-every file with --vision always; OCR-only mode sends nothing anywhere.
-PDFs: skipped unless poppler is installed (pdf2image). Reported honestly.
+Local OCR: RapidOCR 3 on ONNX Runtime, on the CPU, with no key and no
+network. It runs on Python 3.8 through 3.14 (the old
+``rapidocr-onnxruntime`` stopped below 3.13). Its three models ship
+inside the ``rapidocr`` wheel; before they are loaded each one is checked
+against a SHA-256 fixed in this file (``OCR_MODELS``), copied from
+RapidOCR's official model list. A file that does not match is never
+loaded. When a model is missing from the wheel, it is fetched once from
+RapidOCR's official source (ModelScope, RapidAI/RapidOCR, tag v3.10.0)
+into the plugin's data folder, and kept only when it matches.
 
-v0.6 adds a second provider: Cloudflare Workers AI (Llama 3.2 11B
-Vision) via the native /ai/run endpoint — same prompt, same
-OcrResult shape, same retry/backoff treatment. Provider selection via
-VISION_PROVIDER (``cloudflare`` default, ``gemini``). Cloudflare
-token from CLOUDFLARE_API_TOKEN, or the stored custom.cloudflare
-connector credential via the authd surrogate (Bearer placement); the
-account ID from CLOUDFLARE_ACCOUNT_ID or the file
-~/.config/hermes-organizer/cloudflare_account_id. The token needs
-Workers AI Read + Edit (the dashboard's "Create a Workers AI API
-Token" template pre-fills both). Free tier: 10,000 Neurons/day,
-reset 00:00 UTC; error 3036 (HTTP 429) means the day's allowance is
-spent and is never retried. Live-verified 2026-11-13: the
-OpenAI-compatible /ai/v1/chat/completions endpoint rejects image
-calls (HTTP 400, code 3030), so the bridge uses the native /ai/run
-endpoint and reads result.response. One image cost ~40 Neurons live.
+Vision (optional, OFF until the user turns it on in the plugin's
+settings): a second opinion from Cloudflare Workers AI or Gemini for the
+files OCR leaves in review. Keys come only from Hermes's secret scope
+(``credentials.py``). Each key is sent only to its own provider's host:
+a redirect is refused before anything follows it, so a key can never
+reach another host. stdlib ``urllib`` only, no SDK.
+
+Cloudflare: Llama 3.2 11B Vision on the native /ai/run endpoint, with
+``CLOUDFLARE_API_TOKEN`` and ``CLOUDFLARE_ACCOUNT_ID``. Free tier: 10,000
+Neurons/day, reset 00:00 UTC; error 3036 (HTTP 429) means the day's
+allowance is spent and is never retried. Gemini: ``GEMINI_API_KEY``, sent
+only as the ``x-goog-api-key`` header.
+
+Outside Hermes only (the standalone command line), the Cloudflare account
+ID may also come from ``~/.config/hermes-organizer/cloudflare_account_id``.
+Inside Hermes that file is never read: it is shared by every profile.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
-import sys
+import re
 import tempfile
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from . import settings
 from .credentials import get_credential, in_hermes
 from .prompts import VISION_PROMPT
 
@@ -61,7 +62,7 @@ _MAX_SIDE_PX = 1568
 # gemini-2.5-flash answers generateContent with HTTP 404 ("no longer
 # available to new users") and gemini-3.8-flash with HTTP 503 (high
 # demand) at that time; gemini-3.5-flash works. Override with GEMINI_MODEL.
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+DEFAULT_GEMINI_MODEL = settings.DEFAULTS["gemini_model"][1]
 
 # Cloudflare Workers AI vision (v0.6) — Llama 3.2 11B Vision via the
 # native /ai/run endpoint. Live-verified 2026-11-13: the
@@ -72,16 +73,66 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 # Free tier: 10,000 Neurons/day, reset 00:00 UTC; one image cost
 # ~40 Neurons live (~250 images/day inside the free allowance).
 # Override the model with CLOUDFLARE_MODEL.
-DEFAULT_CLOUDFLARE_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
+DEFAULT_CLOUDFLARE_MODEL = settings.DEFAULTS["cloudflare_model"][1]
 # Display label for OcrResult.engine / audit logs — the raw model ID
 # (@cf/meta/...-instruct) is noisy there.
 CLOUDFLARE_ENGINE_LABEL = "cloudflare-llama-3.2-11b-vision"
 _CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 
-# Stored-credential fallback (custom.gemini connector, placement ?key=).
-_VAULT_CREDENTIAL = "custom.gemini"
-_VAULT_HOSTS = ["generativelanguage.googleapis.com"]
-_DYNAMIC_CREDENTIALS_PATH = "/opt/muse/skills/custom-connector-setup/bin"
+_ACCOUNT_ID_RE = re.compile(r"[0-9a-fA-F]{32}")
+_MODEL_RE = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
+_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+# The three local OCR models: file name -> (SHA-256, official source).
+# Copied from rapidocr 3.10.1's default_models.yaml (PP-OCRv6 small det
+# and rec, PP-OCRv4 mobile cls). They ship inside the rapidocr wheel; the
+# URL is used only when a file is missing there.
+_MODELSCOPE = ("https://www.modelscope.cn/models/RapidAI/RapidOCR/"
+               "resolve/v3.10.0/onnx")
+OCR_MODELS = {
+    "det": ("PP-OCRv6_det_small.onnx",
+            "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+            f"{_MODELSCOPE}/PP-OCRv6/det/PP-OCRv6_det_small.onnx"),
+    "cls": ("ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+            "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+            f"{_MODELSCOPE}/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+    "rec": ("PP-OCRv6_rec_small.onnx",
+            "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+            f"{_MODELSCOPE}/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"),
+}
+_MODEL_DOWNLOAD_TIMEOUT = 300
+_MODEL_MAX_BYTES = 64 * 1024 * 1024
+
+
+class OcrUnavailable(RuntimeError):
+    """The local OCR engine or one of its models cannot be used."""
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect from a vision provider.
+
+    A redirect would resend the request, key header included, to whatever
+    host the answer names. Neither provider's API redirects, so any
+    redirect is refused before it is followed.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url, code,
+            "redirect refused: a vision key is only sent to its own provider",
+            headers, fp)
+
+
+_KEYED_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
+def _open_keyed(req: urllib.request.Request, timeout: float):
+    """Open a request that carries a key, refusing every redirect.
+
+    Kept as one function so tests (and reviewers) can see that every
+    keyed request goes through it.
+    """
+    return _KEYED_OPENER.open(req, timeout=timeout)
 
 
 class VisionError(Exception):
@@ -120,9 +171,12 @@ _CLOUDFLARE_ACCOUNT_ID_FILE = os.path.expanduser(
 def _read_account_id_file() -> str | None:
     """Account ID from the local config file, or None when absent.
 
-    The file holds the plain 32-hex-char Account ID (not a secret);
-    it is never committed to the repo. The env var wins when both exist.
+    Standalone command line only. Inside Hermes the file is never read:
+    one file in the home folder would serve every profile. The file holds
+    the plain 32-hex-char Account ID (not a secret).
     """
+    if in_hermes():
+        return None
     try:
         with open(_CLOUDFLARE_ACCOUNT_ID_FILE, "r", encoding="utf-8") as fh:
             value = fh.read().strip()
@@ -164,59 +218,134 @@ def _readable(path: str):
         return path  # the engine reports what is wrong with the file
 
 
+def _sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _packaged_models_dir() -> str | None:
+    try:
+        import rapidocr  # noqa: PLC0415 - optional until the first scan
+    except ImportError:
+        return None
+    return os.path.join(os.path.dirname(rapidocr.__file__), "models")
+
+
+def _fetch_model(url: str, dest: str, sha256: str) -> None:
+    """Download one model from the official source; keep it only when its
+    SHA-256 matches. No key is sent, so following the CDN's redirect is
+    safe: the checksum decides what is kept."""
+    from . import workspace  # noqa: PLC0415 - avoids an import cycle
+
+    folder = workspace.subfolder("ocr-models")
+    fd, tmp = tempfile.mkstemp(prefix=".download-", dir=folder)
+    try:
+        size = 0
+        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(
+                url, timeout=_MODEL_DOWNLOAD_TIMEOUT) as resp:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _MODEL_MAX_BYTES:
+                    raise OcrUnavailable(f"OCR model at {url} is too large")
+                out.write(chunk)
+        if _sha256(tmp) != sha256:
+            raise OcrUnavailable(
+                f"the OCR model downloaded from {url} does not match its "
+                "fixed checksum; it was not kept")
+        os.replace(tmp, dest)
+    except (OSError, urllib.error.URLError) as exc:
+        raise OcrUnavailable(f"could not fetch an OCR model: {exc}") from exc
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def verified_model_paths() -> dict[str, str]:
+    """``{"det": path, "cls": path, "rec": path}``, every file checked.
+
+    A packaged model that fails its checksum is never loaded and never
+    replaced from the network: a changed wheel is a problem to report,
+    not to paper over.
+    """
+    packaged = _packaged_models_dir()
+    if packaged is None:
+        raise OcrUnavailable(
+            "local OCR needs the rapidocr and onnxruntime packages; run "
+            "`hermes plugins doctor hermes-organizer`")
+    paths = {}
+    for task, (name, sha256, url) in OCR_MODELS.items():
+        path = os.path.join(packaged, name)
+        if os.path.isfile(path):
+            if _sha256(path) != sha256:
+                raise OcrUnavailable(
+                    f"the OCR model {name} in the rapidocr package does not "
+                    "match its fixed checksum, so it was not loaded. "
+                    "Reinstall the plugin's packages.")
+            paths[task] = path
+            continue
+        from . import workspace  # noqa: PLC0415 - avoids an import cycle
+
+        cached = workspace.safe_path(os.path.join("ocr-models", name))
+        if not (os.path.isfile(cached) and _sha256(cached) == sha256):
+            _fetch_model(url, cached, sha256)
+        paths[task] = cached
+    return paths
+
+
 class LocalOcr:
     """RapidOCR wrapper. Engine is loaded lazily on first use."""
+
+    ENGINE = "rapidocr-local"
 
     def __init__(self) -> None:
         self._engine = None
 
     def _load(self):
         if self._engine is None:
-            from rapidocr_onnxruntime import RapidOCR
-
-            self._engine = RapidOCR()
+            paths = verified_model_paths()
+            try:
+                from rapidocr import RapidOCR  # noqa: PLC0415
+            except ImportError as exc:
+                raise OcrUnavailable(
+                    "local OCR needs the rapidocr and onnxruntime packages"
+                ) from exc
+            self._engine = RapidOCR(params={
+                "Det.model_path": paths["det"],
+                "Cls.model_path": paths["cls"],
+                "Rec.model_path": paths["rec"],
+                "Global.log_level": "error",
+            })
         return self._engine
 
     def extract(self, path: str) -> OcrResult:
         engine = self._load()
-        result, _ = engine(_readable(path))
-        if not result:
-            return OcrResult(text="", engine="rapidocr-local", char_count=0)
-        # result: list of [box, text, score]
-        lines = [str(item[1]) for item in result if len(item) > 1 and item[1]]
+        output = engine(_readable(path))
+        lines = [str(t) for t in (getattr(output, "txts", None) or ()) if t]
         text = "\n".join(lines)
-        return OcrResult(text=text, engine="rapidocr-local", char_count=len(text))
+        return OcrResult(text=text, engine=self.ENGINE, char_count=len(text))
 
 
 class VisionBridge:
-    """Vision bridge with two providers (v0.6): Cloudflare Workers AI
-    (Llama 3.2 11B Vision, default) and Gemini.
+    """Vision bridge with two providers: Cloudflare Workers AI (Llama 3.2
+    11B Vision) and Gemini.
 
-    stdlib urllib only — no provider SDKs. Provider selection via the
-    ``provider`` argument or the VISION_PROVIDER env var (``gemini`` or
-    ``cloudflare``; anything else raises ValueError).
-
-    Gemini: key from GEMINI_API_KEY (fallback VISION_API_KEY) or the
-    constructor, sent ONLY as the ``x-goog-api-key`` header; when no key
-    is set at all, the bridge falls back to the stored custom.gemini
-    connector credential, resolved per request through the authd
-    surrogate (``?key=`` placement) and never logged, printed, or
-    stored anywhere.
-
-    Cloudflare: token from CLOUDFLARE_API_TOKEN, or the stored
-    custom.cloudflare connector credential via the authd surrogate
-    (Bearer placement); account ID from CLOUDFLARE_ACCOUNT_ID or the
-    file ~/.config/hermes-organizer/cloudflare_account_id. The token
-    travels only as the ``Authorization: Bearer`` header and is never
-    logged, printed, or stored anywhere. Model from CLOUDFLARE_MODEL
-    or the default ``@cf/meta/llama-3.2-11b-vision-instruct``.
+    Off unless the user picked a provider in the plugin's settings
+    (``vision_provider``: ``off``, the default, ``cloudflare`` or
+    ``gemini``). The agent cannot turn it on: a tool call can only turn it
+    down to ``off``. Keys come from Hermes's secret scope, for the active
+    profile, and are sent only to their own provider: every keyed request
+    goes through ``_open_keyed``, which refuses redirects.
 
     Shared behaviour: at least ``min_interval`` seconds between calls,
     exponential backoff on HTTP 429 and HTTP 503 (up to 3 retries
-    each), 180s request timeout (image calls are slow; 60s timed out
-    live on the Gemini free tier). Cloudflare error 3036 (daily free
-    allowance spent) is never retried — the allowance only resets at
-    00:00 UTC.
+    each), 180s request timeout. Cloudflare error 3036 (daily free
+    allowance spent) is never retried.
     """
 
     def __init__(
@@ -227,31 +356,20 @@ class VisionBridge:
         min_interval: float = 4.0,
         backoff_base: float = 2.0,
     ) -> None:
-        resolved = (
-            provider or os.environ.get("VISION_PROVIDER") or "cloudflare"
-        ).strip().lower()
+        resolved = (provider or settings.vision_provider()).strip().lower()
         if resolved not in ("gemini", "cloudflare"):
             raise ValueError(
-                f"unknown vision provider {resolved!r} — set "
-                "VISION_PROVIDER to 'gemini' or 'cloudflare'"
+                f"vision provider {resolved!r} is not on: pick 'cloudflare' "
+                "or 'gemini' in the plugin's settings to turn vision on"
             )
         self.provider = resolved
         if self.provider == "cloudflare":
-            # api_key doubles as the Cloudflare API token when the
-            # caller passes one explicitly; env vars are the normal path.
-            # With no env token, the stored custom.cloudflare connector
-            # credential resolves per request via the authd surrogate.
             self.api_token = api_key or get_credential("CLOUDFLARE_API_TOKEN")
             self.account_id = get_credential(
                 "CLOUDFLARE_ACCOUNT_ID"
             ) or _read_account_id_file()
-            self.model = (
-                model
-                or os.environ.get("CLOUDFLARE_MODEL")
-                or DEFAULT_CLOUDFLARE_MODEL
-            )
+            self.model = model or str(settings.get("cloudflare_model"))
             self.engine_label = CLOUDFLARE_ENGINE_LABEL
-            # Gemini-only attributes, kept so shared code can read them.
             self.api_key = None
         else:
             self.api_key = (
@@ -259,89 +377,28 @@ class VisionBridge:
                 or get_credential("GEMINI_API_KEY")
                 or get_credential("VISION_API_KEY")
             )
-            self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+            self.model = model or str(settings.get("gemini_model"))
             self.engine_label = self.model
             self.api_token = None
             self.account_id = None
+        # The account ID and the model name go into the request's path:
+        # anything but their plain shapes could aim the keyed request at
+        # another endpoint on the same host.
+        if self.account_id and not _ACCOUNT_ID_RE.fullmatch(self.account_id):
+            raise ValueError("CLOUDFLARE_ACCOUNT_ID must be 32 hex characters")
+        if not _MODEL_RE.fullmatch(self.model or "") or ".." in self.model:
+            raise ValueError(f"vision model name {self.model!r} is not valid")
         self.min_interval = min_interval
         self.backoff_base = backoff_base
         self._last_call = 0.0  # monotonic time of the last request attempt
         # Set when a 400/403 (or a missing key) is seen, so the CLI can print
         # one warning line instead of one per file. Never holds key material.
         self.auth_error: str | None = None
-        # Tri-state cache for the vault probe (None = not probed yet). The
-        # probe is one local authd socket call, no request to Google.
-        self._vault_checked: bool = False
-        self._vault_available: bool = False
-
-    def _vault_url(self, base_url: str) -> str | None:
-        """Build the request URL with the stored-credential surrogate.
-
-        Returns None when the vault credential cannot be resolved (authd
-        unreachable, connector not connected). The returned URL contains an
-        hsurr: surrogate, never the real key — never log or print it.
-        A fresh surrogate is fetched per call; surrogates may be single-use.
-        Local development only: inside Hermes, keys come from its secret
-        scope and no other credential store is consulted.
-        """
-        if in_hermes():
-            return None
-        try:
-            if _DYNAMIC_CREDENTIALS_PATH not in sys.path:
-                sys.path.insert(0, _DYNAMIC_CREDENTIALS_PATH)
-            from dynamic_credentials import (  # noqa: PLC0415 - lazy import
-                DynamicCredentialError,
-                url_with_surrogate_query_param,
-            )
-
-            return url_with_surrogate_query_param(
-                base_url, _VAULT_CREDENTIAL, allowed_hosts=_VAULT_HOSTS
-            )
-        except (ImportError, OSError, DynamicCredentialError):
-            return None
-
-    def _vault_ready(self) -> bool:
-        """Probe once whether the stored credential resolves."""
-        if not self._vault_checked:
-            self._vault_checked = True
-            probe = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{self.model}:generateContent"
-            )
-            self._vault_available = self._vault_url(probe) is not None
-        return self._vault_available
-
-    def _vault_token_ready(self) -> bool:
-        """Probe once whether the stored custom.cloudflare token resolves."""
-        if in_hermes():
-            return False
-        if not self._vault_checked:
-            self._vault_checked = True
-            try:
-                if _DYNAMIC_CREDENTIALS_PATH not in sys.path:
-                    sys.path.insert(0, _DYNAMIC_CREDENTIALS_PATH)
-                from dynamic_credentials import (  # noqa: PLC0415 - lazy import
-                    DynamicCredentialError,
-                    add_surrogate_to_request,
-                )
-
-                probe = urllib.request.Request(
-                    "https://api.cloudflare.com/client/v4/user/tokens/verify"
-                )
-                add_surrogate_to_request(
-                    probe, "custom.cloudflare", allowed_hosts=["api.cloudflare.com"]
-                )
-                self._vault_available = True
-            except (ImportError, OSError, DynamicCredentialError):
-                self._vault_available = False
-        return self._vault_available
 
     def available(self) -> bool:
         if self.provider == "cloudflare":
-            return bool(self.account_id) and (
-                bool(self.api_token) or self._vault_token_ready()
-            )
-        return bool(self.api_key) or self._vault_ready()
+            return bool(self.account_id) and bool(self.api_token)
+        return bool(self.api_key)
 
     # -- request plumbing -------------------------------------------------
 
@@ -386,9 +443,8 @@ class VisionBridge:
 
         Raises VisionRateLimited (429) / VisionDailyLimit (Cloudflare
         3036) / VisionOverloaded (503 or other 5xx) / VisionAuthError /
-        VisionError; callers handle retries. Credential material (env
-        key/token, vault surrogate URL) is never logged or put in an
-        error.
+        VisionError; callers handle retries. Credential material is
+        never logged or put in an error.
         """
         if self.provider == "cloudflare":
             return self._post_cloudflare(payload)
@@ -409,27 +465,18 @@ class VisionBridge:
     def _post_gemini(self, payload: dict) -> dict:
         """One Gemini POST attempt. Raises VisionRateLimited (429) /
         VisionOverloaded (503) / VisionAuthError / VisionError; callers
-        handle retries. The key (env) travels only as the x-goog-api-key
-        header; the vault path instead builds a surrogated URL
-        (?key=hsurr:...) and sends no header. Neither the key nor the
-        surrogated URL is ever logged or put in an error."""
-        base_url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent"
-        )
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["x-goog-api-key"] = self.api_key
-            url = base_url
-        else:
-            surrogated = self._vault_url(base_url)
-            if surrogated is None:
-                self.auth_error = (
-                    "No Gemini API key set — set GEMINI_API_KEY "
-                    "(free key from Google AI Studio) or connect Gemini"
-                )
-                raise VisionAuthError(self.auth_error)
-            url = surrogated
+        handle retries. The key travels only as the x-goog-api-key
+        header, to Google's host only, and is never logged or put in an
+        error."""
+        url = f"{_GEMINI_API_BASE}/{self.model}:generateContent"
+        if not self.api_key:
+            self.auth_error = (
+                "No Gemini API key set — add GEMINI_API_KEY to Hermes "
+                "(free key from Google AI Studio)"
+            )
+            raise VisionAuthError(self.auth_error)
+        headers = {"Content-Type": "application/json",
+                   "x-goog-api-key": self.api_key}
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -439,7 +486,7 @@ class VisionBridge:
         self._wait_for_slot()
         self._last_call = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with _open_keyed(req, timeout=180) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = ""
@@ -466,8 +513,7 @@ class VisionBridge:
             if exc.code in (400, 403):
                 self.auth_error = (
                     "Gemini API key missing or invalid "
-                    f"(HTTP {exc.code}) — check GEMINI_API_KEY or the "
-                    "connected custom.gemini credential"
+                    f"(HTTP {exc.code}) — check GEMINI_API_KEY"
                 )
                 raise VisionAuthError(self.auth_error) from exc
             raise VisionError(
@@ -482,36 +528,12 @@ class VisionBridge:
         except urllib.error.URLError as exc:
             raise VisionError(f"Gemini request failed (network): {exc.reason}") from exc
 
-    def _apply_vault_bearer(self, req: urllib.request.Request) -> None:
-        """Attach the stored custom.cloudflare token as a Bearer surrogate.
-
-        Raises VisionAuthError when the connector is not connected.
-        """
-        try:
-            if _DYNAMIC_CREDENTIALS_PATH not in sys.path:
-                sys.path.insert(0, _DYNAMIC_CREDENTIALS_PATH)
-            from dynamic_credentials import (  # noqa: PLC0415 - lazy import
-                DynamicCredentialError,
-                add_surrogate_to_request,
-            )
-
-            add_surrogate_to_request(
-                req, "custom.cloudflare", allowed_hosts=["api.cloudflare.com"]
-            )
-        except (ImportError, OSError, DynamicCredentialError) as exc:
-            self.auth_error = (
-                "No Cloudflare API token set — set CLOUDFLARE_API_TOKEN "
-                "or connect Cloudflare (custom.cloudflare)"
-            )
-            raise VisionAuthError(self.auth_error) from exc
-
     def _post_cloudflare(self, payload: dict) -> dict:
         """One Cloudflare Workers AI /ai/run attempt.
 
         POSTs {"messages": [...]} to
         /client/v4/accounts/{account_id}/ai/run/{model} with
-        ``Authorization: Bearer <token>`` (env token, or the stored
-        custom.cloudflare credential via the authd surrogate). The
+        ``Authorization: Bearer <token>`` (from Hermes's secret scope). The
         token is never logged or put in an error. Error mapping (per
         the official errors page): HTTP 429 carrying internal code
         3036 means the day's free allocation of 10,000 Neurons is
@@ -531,21 +553,24 @@ class VisionBridge:
             f"{_CLOUDFLARE_API_BASE}/{self.account_id}"
             f"/ai/run/{self.model}"
         )
-        headers = {"Content-Type": "application/json"}
-        if self.api_token:
-            headers["Authorization"] = f"Bearer {self.api_token}"
+        if not self.api_token:
+            self.auth_error = (
+                "No Cloudflare API token set — add CLOUDFLARE_API_TOKEN "
+                "to Hermes"
+            )
+            raise VisionAuthError(self.auth_error)
+        headers = {"Content-Type": "application/json",
+                   "Authorization": f"Bearer {self.api_token}"}
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",
         )
-        if not self.api_token:
-            self._apply_vault_bearer(req)
         self._wait_for_slot()
         self._last_call = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with _open_keyed(req, timeout=180) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = ""
@@ -654,16 +679,13 @@ class VisionBridge:
         if not self.available():
             if self.provider == "cloudflare":
                 self.auth_error = (
-                    "No Cloudflare credentials set — set "
-                    "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, "
-                    "or connect Cloudflare (custom.cloudflare) and save "
-                    "the Account ID to "
-                    "~/.config/hermes-organizer/cloudflare_account_id"
+                    "No Cloudflare credentials set — add "
+                    "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to Hermes"
                 )
             else:
                 self.auth_error = (
-                    "No Gemini API key set — set GEMINI_API_KEY "
-                    "(free key from Google AI Studio) or connect Gemini"
+                    "No Gemini API key set — add GEMINI_API_KEY to Hermes "
+                    "(free key from Google AI Studio)"
                 )
             raise VisionAuthError(self.auth_error)
         image_bytes, mime = self._prepare_image(path)
@@ -748,7 +770,10 @@ def render_pdf_page(path: str) -> str | None:
         page = convert_from_path(path, first_page=1, last_page=1, dpi=150)[0]
     except Exception:  # noqa: BLE001 - optional dependency, or a bad PDF
         return None
-    fd, tmp_path = tempfile.mkstemp(suffix=".png")
+    from . import workspace  # noqa: PLC0415 - avoids an import cycle
+
+    fd, tmp_path = tempfile.mkstemp(suffix=".png",
+                                    dir=workspace.subfolder("tmp"))
     os.close(fd)
     page.save(tmp_path)
     return tmp_path
@@ -769,7 +794,10 @@ def extract_text(path: str, ocr: LocalOcr | None = None) -> OcrResult:
         for page in pages:
             # One temp file per page (v0.2 fix: the old fixed path overwrote
             # itself on multi-page PDFs and raced concurrent scans).
-            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+            from . import workspace  # noqa: PLC0415 - avoids an import cycle
+
+            tmp = tempfile.NamedTemporaryFile(
+                suffix=".png", delete=False, dir=workspace.subfolder("tmp"))
             tmp_path = tmp.name
             tmp.close()
             try:

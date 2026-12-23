@@ -82,7 +82,7 @@ def test_the_whole_loop_on_real_files(tools, downloads):
     assert all(v["ok"] for v in out["verification"])
     after = _tree(downloads)
     assert sorted(after.values()) == sorted(before.values())
-    assert "Finance/Receipts/2026/2026-10-12_Receipt_CORNERMARKET_Milk.png" in after
+    assert "Finance/Receipts/2026/2026-10-12_Receipt_CORNER_MARKET.png" in after
     assert "notes.txt" in after and len(after) == 4
     check = _tool(tools, "organizer_verify", log_path=out["log_path"])
     assert (check["verified_ok"], check["total"]) == (3, 3)

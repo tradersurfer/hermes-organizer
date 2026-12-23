@@ -1,11 +1,16 @@
 """Hermes Organizer — Hermes plugin registration.
 
-Registers 7 tools, 3 bundled skills and one automation blueprint. The
-flow is scan -> propose -> approve -> execute -> verify, with rollback.
-Registration makes no network calls, reads no credentials and writes no
-files. This plugin does not auto-approve anything, and organizer_execute
-is a dry-run unless the caller passes execute: true after the user's
-explicit yes.
+Registers 7 tools, 3 bundled skills, one automation blueprint and one
+``pre_tool_call`` hook. The flow is scan -> propose -> approve -> execute
+-> verify, with rollback. Registration makes no network calls, reads no
+credentials and writes no files.
+
+organizer_execute and organizer_rollback are dry runs unless called with
+execute: true, and every such real run first goes through Hermes's own
+approval prompt (the hook below), which shows the user every old name,
+new name and folder. The agent cannot answer that prompt, so it cannot
+rename, move or undo anything on its own, even after calling
+organizer_approve itself.
 """
 from __future__ import annotations
 
@@ -38,22 +43,34 @@ _SKILLS = {
 
 
 def _apply_settings(ctx) -> None:
-    """Read the plugin's settings from the host.
+    """Point the core's settings at the host's, read per call.
 
-    A missing or unreadable setting keeps the default and never breaks
-    registration. confidence_threshold is locked at 0.60 in the core and
-    is never read from settings.
+    ``ctx.get_config`` reads the active profile's config each time it is
+    called, so nothing is cached here: two profiles on one gateway keep
+    their own settings. Without it (minimal hosts) the defaults stand,
+    and vision stays off. confidence_threshold is locked at 0.60 in the
+    core and is never read from settings.
     """
+    if tools.settings is None:
+        return
     get_config = getattr(ctx, "get_config", None)
-    if not callable(get_config):
-        return
+    tools.settings.bind(get_config if callable(get_config) else None)
+
+
+def _pre_tool_call(tool_name: str = "", args=None, **_kwargs):
+    """Ask the user before every real run or undo; see tools.approval_request.
+
+    Hooks must never raise into Hermes: an unexpected error blocks the
+    call (fail closed) instead of letting it through unasked.
+    """
     try:
-        provider = get_config("vision_provider", tools.CONFIG["vision_provider"])
-    except Exception:  # noqa: BLE001 - settings must never break registration
-        logger.debug("Hermes Organizer: settings unreadable; defaults kept.")
-        return
-    if isinstance(provider, str) and provider:
-        tools.CONFIG["vision_provider"] = provider
+        return tools.approval_request(tool_name, args)
+    except Exception:  # noqa: BLE001 - fail closed
+        if tools._bare_tool_name(tool_name) in tools.APPROVAL_TOOLS:  # noqa: SLF001
+            return {"action": "block", "message": (
+                "Hermes Organizer could not prepare the approval prompt, so "
+                "nothing ran. Nothing was renamed or moved.")}
+        return None
 
 
 def _register_blueprint(ctx) -> None:
@@ -86,6 +103,9 @@ def _register_blueprint(ctx) -> None:
 
 def register(ctx) -> None:
     _apply_settings(ctx)
+    if callable(getattr(ctx, "register_hook", None)):
+        ctx.register_hook("pre_tool_call", _pre_tool_call)
+        tools.APPROVAL_HOOK_REGISTERED = True
     for name, schema, handler in _TOOLS:
         ctx.register_tool(name=name, toolset=_TOOLSET, schema=schema, handler=handler)
     # Older Hermes versions, and minimal hosts, may lack these two.

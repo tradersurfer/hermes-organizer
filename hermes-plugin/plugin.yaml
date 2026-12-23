@@ -1,7 +1,7 @@
 manifest_version: 2
 api_version: 1
 name: hermes-organizer
-version: 0.3.1
+version: 0.4.0
 description: >-
   Hermes Organizer cleans up the unnamed images in your Downloads folder, any
   other folder on your computer, or Google Drive. It reads each one on your own
@@ -9,13 +9,17 @@ description: >-
   change first. Nothing moves until you approve that exact file. After each run
   it checks the files to make sure, and one undo puts everything back. It never
   deletes a file. Just ask, typed or by voice, or use the Organizer page in
-  Hermes Desktop. A vision model for images without text is optional and off
-  until you add a key.
+  Hermes Desktop. Every real run and every undo asks you first, in Hermes's
+  own approval prompt, showing each old name, new name and folder. A vision
+  model for images without text is optional and off until you turn it on in
+  the plugin's settings.
 author: tradersurfer93
 license: MIT
 requires_hermes: ">=0.22.3"
 tags: [files, drive, organization, ocr, vision]
 homepage: https://github.com/tradersurfer/hermes-organizer
+provides_hooks:
+  - pre_tool_call
 provides_tools:
   - organizer_scan
   - organizer_propose
@@ -26,10 +30,15 @@ provides_tools:
   - organizer_report
 python_dependencies:
   - "pydantic>=2.0,<3"
-  - "rapidocr-onnxruntime>=1.3,<2"
-# Vision keys are OPTIONAL, not required: without them the organizer
-# scans OCR-only, which is a supported configuration (see
-# config_schema.vision_provider and README "Vision is optional").
+  # RapidOCR 3 runs on Python 3.8-3.14. Its three models ship in the wheel
+  # and are checked against SHA-256 values fixed in ocr.py before loading.
+  # Exact pin: those checksums belong to this release.
+  - "rapidocr==3.10.1"
+  - "onnxruntime>=1.24.1,<2"
+# Vision is OPTIONAL and OFF by default: the user turns it on with the
+# vision_provider setting. Without it the organizer scans OCR-only, which
+# is a supported configuration (README "Vision is optional"). A key set up
+# for something else never turns it on.
 # optional_env is the real Hermes manifest block for this (see the
 # Hermes "Build a Hermes Plugin" / platform-adapter docs):
 # requires_env would gate loading / force install prompts for keys
@@ -37,12 +46,12 @@ python_dependencies:
 # available; they never pass through tool arguments.
 optional_env:
   - name: CLOUDFLARE_API_TOKEN
-    description: "Cloudflare Workers AI token — enables the default vision provider. Optional: without it the organizer scans OCR-only."
+    description: "Cloudflare Workers AI token. Used only when the vision_provider setting is cloudflare. Optional: without it the organizer scans OCR-only."
     secret: true
   - name: CLOUDFLARE_ACCOUNT_ID
     description: "Cloudflare account ID for Workers AI. Optional: only needed with CLOUDFLARE_API_TOKEN."
   - name: GEMINI_API_KEY
-    description: "Gemini API key — enables the gemini vision provider. Optional: only needed when vision_provider is gemini."
+    description: "Gemini API key. Used only when the vision_provider setting is gemini."
     secret: true
   - name: HERMES_ORGANIZER_GOOGLE_CLIENT_ID
     description: "Your own Google OAuth client ID (type: Desktop app). Needed for Google Drive folders, not for local ones."
@@ -64,7 +73,12 @@ oauth:
     client_secret_env: HERMES_ORGANIZER_GOOGLE_CLIENT_SECRET
     hosts: [www.googleapis.com]
     authorize_params: {access_type: offline, prompt: consent}
+# Settings are per profile: Hermes reads them from the active profile's
+# config on every call. The plugin reads no environment variable inside
+# Hermes.
 config_schema:
-  vision_provider: {type: str, default: "cloudflare", label: "Vision provider", description: "cloudflare (default) or gemini. Vision is a second opinion only — OCR-only scanning works with no credentials at all."}
-  approval_required: {type: bool, default: true, label: "Require owner approval (always on)", description: "Shown for transparency. organizer_execute always refuses without an approvals file whose hashes match the proposals, whatever this says. Do not disable."}
+  vision_provider: {type: str, default: "off", label: "Vision provider", description: "off (default), cloudflare or gemini. Off means OCR only and nothing is sent anywhere. Vision is a second opinion only, for files OCR leaves in review."}
+  gemini_model: {type: str, default: "gemini-3.5-flash", label: "Gemini model", description: "Used only when vision_provider is gemini."}
+  cloudflare_model: {type: str, default: "@cf/meta/llama-3.2-11b-vision-instruct", label: "Cloudflare model", description: "Used only when vision_provider is cloudflare."}
+  approval_required: {type: bool, default: true, label: "Ask before every run and undo (always on)", description: "Shown for transparency. Every real run and undo goes through Hermes's approval prompt, and organizer_execute always refuses without an approvals file whose hashes match the proposals, whatever this says."}
   confidence_threshold: {type: str, default: "0.60", label: "Confidence threshold (locked)", description: "Shown for transparency. Locked at 0.60 and not user-lowerable — the classifier uses 0.60 whatever this says. Files below 0.60 go to human review."}

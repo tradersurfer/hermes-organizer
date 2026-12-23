@@ -260,7 +260,8 @@ async def _call_writer(name: str, args: dict) -> dict:
         if not _RUN_LOCK.acquire(blocking=False):
             return dict(_BUSY)
         try:
-            return _call_tool(name, args)
+            # The pane's own button press is the user's yes for this run.
+            return _call_tool(name, args, approved_in_pane=True)
         finally:
             _RUN_LOCK.release()
 

@@ -2,17 +2,24 @@
 
 Every Drive call in the codebase is one of four verbs (``files get``,
 ``files list``, ``files update``, ``files create``) plus a media
-download. This module carries them over one of three channels:
+download. This module carries them over one of two channels:
 
-``cli``     the local ``hatch_gws_cli`` command (local development)
 ``hermes``  Hermes's own Google sign-in, declared under ``oauth:`` in the
             plugin manifest. Hermes attaches the token; this code never
             holds one.
 ``demo``    a pretend Drive in one JSON file, for trying the whole loop
             with no Google account.
 
-``auto`` (the default) uses the CLI when it is installed, otherwise
-Hermes. ``ORGANIZER_DRIVE_CHANNEL`` overrides it.
+There is no other route to Drive. Version 0.4.0 removed the local
+command-line channel (``hatch_gws_cli``): when that program was
+installed it was chosen over Hermes's sign-in and was started with all of
+Hermes's environment, keys included (Teknium's review of
+NousResearch/hermes-agent#174458). Nothing in this plugin starts another
+program.
+
+Inside Hermes the channel is ``hermes``, or ``demo`` while the pane's demo
+is on; no environment variable changes that. Outside Hermes (tests, the
+demo scripts) only ``demo`` exists, chosen with ``ORGANIZER_DRIVE_CHANNEL``.
 
 There is no verb that removes a file, on any channel: a request for any
 other verb is refused before it reaches the network.
@@ -21,7 +28,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
 from urllib.parse import quote, urlencode
 
@@ -32,11 +38,10 @@ from .errors import (
     DriveTimeoutError,
 )
 
-DRIVE_CLI = "/opt/hatch/bin/hatch_gws_cli"
 OAUTH_ID = "google-drive"
 SIGN_IN_COMMAND = f"hermes auth add hermes-organizer:{OAUTH_ID}"
 
-CHANNELS = ("auto", "cli", "hermes", "demo")
+CHANNELS = ("hermes", "demo")
 READ_VERBS = frozenset({"get", "list"})
 WRITE_VERBS = frozenset({"update", "create"})
 
@@ -59,20 +64,17 @@ def _hermes_request():
 
 
 def channel_name() -> str:
-    """The channel in use: ``cli``, ``hermes`` or ``demo``."""
+    """The channel in use: ``hermes`` or ``demo``.
+
+    Outside Hermes with no demo chosen this still answers ``hermes``, and
+    the first Drive call then says that Drive needs Hermes's sign-in.
+    """
     if workspace.demo_on():
         return "demo"
-    choice = (os.environ.get("ORGANIZER_DRIVE_CHANNEL") or "auto").strip().lower()
-    if choice not in CHANNELS:
-        raise ValueError(
-            f"unknown ORGANIZER_DRIVE_CHANNEL {choice!r} - use one of: "
-            + ", ".join(CHANNELS)
-        )
-    if choice != "auto":
-        return choice
-    if not os.path.exists(DRIVE_CLI) and _hermes_request() is not None:
-        return "hermes"
-    return "cli"
+    if _hermes_request() is None and (
+            os.environ.get("ORGANIZER_DRIVE_CHANNEL") or "").strip().lower() == "demo":
+        return "demo"
+    return "hermes"
 
 
 def _verb(args: list[str]) -> str:
@@ -91,11 +93,9 @@ def call(args: list[str], timeout: float = _CALL_TIMEOUT) -> dict:
     channel = channel_name()
     if channel == "hermes":
         return _hermes_call(args, timeout)
-    if channel == "demo":
-        from .demo_drive import DemoDrive
+    from .demo_drive import DemoDrive
 
-        return DemoDrive.open_default().run(args)
-    return _cli_call(args, timeout)
+    return DemoDrive.open_default().run(args)
 
 
 def download(file_id: str, dest_path: str) -> str:
@@ -110,52 +110,9 @@ def download(file_id: str, dest_path: str) -> str:
         with open(dest_path, "wb") as fh:
             fh.write(body)
         return dest_path
-    if channel == "demo":
-        from .demo_drive import DemoDrive
+    from .demo_drive import DemoDrive
 
-        return DemoDrive.open_default().download(file_id, dest_path)
-    _run_cli(
-        ["files", "get", "--params",
-         json.dumps({"fileId": file_id, "alt": "media"}),
-         "--output", dest_path],
-        _DOWNLOAD_TIMEOUT,
-    )
-    return dest_path
-
-
-# ------------------------------------------------------------------ cli
-
-
-def _run_cli(args: list[str], timeout: float) -> str:
-    try:
-        proc = subprocess.run(
-            [DRIVE_CLI, "drive"] + args,
-            capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        # Seen live 2026-11-13: files update applied server-side while the
-        # CLI call itself hung past 120s. A timeout is UNKNOWN state, not
-        # failure, so callers must verify.
-        raise DriveTimeoutError(
-            f"Drive CLI timed out after {timeout:.0f}s: "
-            f"{' '.join(args[:2])} "
-            "(the change may still have applied - verify live state)"
-        ) from exc
-    except FileNotFoundError as exc:
-        raise DriveAuthError(
-            "Google Drive is not connected on this machine. In Hermes, "
-            f"sign in with `{SIGN_IN_COMMAND}` from your own terminal."
-        ) from exc
-    if proc.returncode != 0:
-        raise DriveCliError(
-            f"Drive CLI failed: {proc.stderr.strip()[:300]}",
-            stderr=proc.stderr,
-        )
-    return proc.stdout
-
-
-def _cli_call(args: list[str], timeout: float) -> dict:
-    return json.loads(_run_cli(args, timeout))
+    return DemoDrive.open_default().download(file_id, dest_path)
 
 
 # --------------------------------------------------------------- hermes
@@ -221,7 +178,9 @@ def _hermes_send(method: str, url: str, body: dict | None,
     send = _hermes_request()
     if send is None:
         raise DriveAuthError(
-            "The Hermes Drive channel only works inside Hermes."
+            "Google Drive works through Hermes's own sign-in only, so it "
+            "needs Hermes. Outside Hermes, the demo Drive is the only one "
+            "(ORGANIZER_DRIVE_CHANNEL=demo)."
         )
     from hermes_cli.plugin_provider_requests import ProviderNotSignedIn
 

@@ -52,3 +52,24 @@ def pytest_configure(config):
         _make_logo(LOGO_JPG)
     if not os.path.exists(FRESH_SCAN):
         _make_scan_report(FRESH_SCAN)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _data_folder(tmp_path, monkeypatch):
+    """Each test's files live in its own data folder.
+
+    The tools write only inside the Organizer's data folder (Teknium's
+    review of NousResearch/hermes-agent#174458), so a test that hands them
+    ``tmp_path`` paths needs ``tmp_path`` to be that folder. A test that
+    sets ORGANIZER_DATA_DIR itself still wins. Settings start unbound, so
+    they come from the (test's) environment.
+    """
+    monkeypatch.setenv("ORGANIZER_DATA_DIR", str(tmp_path))
+    from hermes_organizer import settings
+
+    settings.bind(None)
+    yield
+    settings.bind(None)

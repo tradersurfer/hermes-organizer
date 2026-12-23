@@ -94,8 +94,8 @@ def test_a_demo_approval_does_nothing_on_the_real_drive(  # noqa: F811
     def real(args, timeout=0):
         calls.append(args[1])
         raise DriveCliError("404 notFound: File not found")
-    monkeypatch.setattr(drive_channel, "_cli_call", real)
-    monkeypatch.setattr(drive_channel, "channel_name", lambda: "cli")
+    monkeypatch.setattr(drive_channel, "_hermes_call", real)
+    monkeypatch.setattr(drive_channel, "channel_name", lambda: "hermes")
     out = json.loads(tools.organizer_execute({
         "proposals_path": proposals, "approvals_path": out["approvals_path"],
         "execute": True}))

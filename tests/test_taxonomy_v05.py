@@ -307,7 +307,7 @@ def test_gemini_503_then_success_retries():
         return FakeResponse(_success_payload())
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=flaky):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=flaky):
         result = bridge.extract(LOGO_JPG)
     assert calls["n"] == 2
     assert "TRANSCRIBED TEXT" in result.text
@@ -321,7 +321,7 @@ def test_gemini_persistent_503_raises_overloaded():
         raise _http_error(req.full_url, 503, b'{"error": "high demand"}')
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=always_503):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=always_503):
         with pytest.raises(VisionOverloaded) as excinfo:
             bridge.extract(LOGO_JPG)
     # Initial attempt + 3 retries, then a distinct error naming the 503.
@@ -372,15 +372,15 @@ def test_mock_scan_v05():
     assert len(results) == 10
     expected = {
         "IMG_0042_receipt.png": ("Receipt", 0.80),
-        "IMG_0043_invoice.png": ("Invoice", 0.786),
-        "IMG_0099_contract.png": ("Contract", 0.842),
-        "IMG_0101_crypto.png": ("Crypto Transaction", 0.786),
-        "IMG_0102_domain.png": ("Domain Research", 0.833),
+        "IMG_0043_invoice.png": ("Invoice", 0.87),
+        "IMG_0099_contract.png": ("Contract", 0.857),
+        "IMG_0101_crypto.png": ("Crypto Transaction", 0.85),
+        "IMG_0102_domain.png": ("Domain Research", 0.85),
         "Screenshot_code.png": ("Code Screenshot", 0.778),
         "Screenshot_code_editor.png": ("Code Screenshot", 0.846),
-        "logo_brand.png": ("Brand Assets", 0.769),
+        "logo_brand.png": ("Brand Assets", 0.80),
         "scan_whiteboard.png": ("Whiteboard Brainstorm", 0.833),
-        "IMG_0103_product.png": ("Product Photo", 0.778),
+        "IMG_0103_product.png": ("Product Photo", 0.838),
     }
     for name, (sub, conf) in expected.items():
         r = by_name[name]

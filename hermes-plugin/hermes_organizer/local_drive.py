@@ -57,14 +57,25 @@ def _same_or_inside(path: str, parent: str) -> bool:
     return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
 
 
-def _hermes_home() -> str | None:
-    if os.environ.get("HERMES_HOME"):
-        return os.environ["HERMES_HOME"]
+def _hermes_homes() -> list[str]:
+    """Every folder where Hermes keeps its own files: the active
+    profile's home and, for a named profile, the Hermes root above it
+    (which holds every other profile). ``HERMES_HOME`` only ever adds a
+    folder to protect; it never removes one."""
+    homes = []
     try:
         from hermes_constants import get_hermes_home
-        return str(get_hermes_home())
+        home = str(get_hermes_home())
     except ImportError:
-        return None
+        home = None
+    if home:
+        homes.append(home)
+        parent = os.path.dirname(os.path.abspath(home))
+        if os.path.basename(parent) == "profiles":
+            homes.append(os.path.dirname(parent))
+    if os.environ.get("HERMES_HOME"):
+        homes.append(os.environ["HERMES_HOME"])
+    return homes
 
 
 def why_not(folder: str) -> str | None:
@@ -78,8 +89,8 @@ def why_not(folder: str) -> str | None:
         if os.environ.get(k)]
     if any(_same_or_inside(real, os.path.realpath(p)) for p in system):
         return "it belongs to the operating system"
-    home = _hermes_home()
-    if home and _same_or_inside(real, os.path.realpath(home)):
+    if any(_same_or_inside(real, os.path.realpath(h))
+           for h in _hermes_homes()):
         return "it is where Hermes keeps its own files"
     return None
 

@@ -153,11 +153,11 @@ def test_other_vision_errors_do_not_stop_the_rest(tmp_path):
 def test_scan_tool_says_the_allowance_ran_out(tmp_path, monkeypatch):
     tools = _load_plugin().tools
     vision = Vision(VisionDailyLimit("spent"))
-    monkeypatch.setattr(tools, "_vision_bridge", lambda p: (vision, None))
+    monkeypatch.setattr(tools, "_vision_bridge", lambda: (vision, None))
     out = _call(tools, "organizer_scan", {
         "folder": _logos(tmp_path, 2),
         "report_path": str(tmp_path / "scan.json")})
-    assert out["vision_skipped_daily_limit"] == 2
+    assert out.get("vision_skipped_daily_limit") == 2, out
     assert "2 file(s) were judged on OCR text alone" in out["warning"]
 
 
@@ -275,11 +275,62 @@ def test_watch_loop_stops_when_asked():
 
 def test_bare_names_go_to_the_data_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("ORGANIZER_DATA_DIR", str(tmp_path))
-    assert workspace.resolve("p.json") == str(tmp_path / "p.json")
-    assert workspace.resolve("sub/p.json") == "sub/p.json"
-    assert workspace.resolve("/abs/p.json") == "/abs/p.json"
-    monkeypatch.delenv("ORGANIZER_DATA_DIR")
-    assert workspace.resolve("p.json") == "p.json"
+    root = os.path.realpath(tmp_path)
+    assert workspace.resolve("p.json") == os.path.join(root, "p.json")
+    assert workspace.resolve("sub/p.json") == os.path.join(root, "sub", "p.json")
+    assert workspace.resolve(str(tmp_path / "p.json")) == os.path.join(root, "p.json")
+
+
+@pytest.mark.parametrize("bad", [
+    "/etc/passwd", "../config.yaml", "sub/../../config.yaml", "..",
+    "a\\..\\..\\b", "", "x\x00y"])
+def test_paths_outside_the_data_folder_are_refused(tmp_path, monkeypatch, bad):
+    """Teknium's review, item 2."""
+    monkeypatch.setenv("ORGANIZER_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+    with pytest.raises(workspace.OutsideDataFolder):
+        workspace.resolve(bad)
+
+
+def test_a_link_out_of_the_data_folder_is_refused(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "hermes").mkdir()
+    os.symlink(tmp_path / "hermes", data / "out")
+    monkeypatch.setenv("ORGANIZER_DATA_DIR", str(data))
+    with pytest.raises(workspace.OutsideDataFolder):
+        workspace.resolve("out/config.yaml")
+
+
+def test_the_tools_refuse_to_write_outside_the_data_folder(tmp_path, monkeypatch):
+    """A report or proposals path aimed at Hermes's config is refused, and
+    nothing is written there."""
+    data = tmp_path / "data"
+    data.mkdir()
+    target = tmp_path / "config.yaml"
+    target.write_text("keep: me\n", encoding="utf-8")
+    monkeypatch.setenv("ORGANIZER_DATA_DIR", str(data))
+    tools = _load_plugin().tools
+    folder = _logos(tmp_path, 1)
+    for args in ({"folder": folder, "vision": "off",
+                  "report_path": str(target)},
+                 {"folder": folder, "vision": "off",
+                  "proposals_path": "../config.yaml"},
+                 {"drive_folder_id": "root", "vision": "off",
+                  "download_dir": str(tmp_path)}):
+        out = _call(tools, "organizer_scan", args)
+        assert out["status"] == "error", out
+    out = _call(tools, "organizer_report", {
+        "scan_report": "scan.json", "out_path": str(target)})
+    assert out["status"] == "error"
+    assert target.read_text(encoding="utf-8") == "keep: me\n"
+
+
+def test_the_agent_cannot_turn_vision_on(tmp_path):
+    out = _call(_load_plugin().tools, "organizer_scan", {
+        "folder": _logos(tmp_path, 1), "vision_provider": "gemini"})
+    assert out["status"] == "error"
+    assert "setting" in out["error"]
 
 
 def test_a_quiet_run_is_shown_as_stalled(tmp_path, monkeypatch):

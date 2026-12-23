@@ -23,7 +23,7 @@ scan  →  propose  →  you approve  →  preview  →  you confirm  →  renam
 
 1. **Read.** On-device OCR reads the text. If that is not enough, an optional vision model describes the picture. Vision only ever adds a second opinion.
 2. **Classify.** Keywords decide, not a language model: weighted keyword hits in the text and the filename are added up per category, and the highest total wins.
-3. **Propose.** `2026-10-12_Receipt_CORNERMARKET_Milk.png` in `/Finance/Receipts/2026/`. Names already taken in the destination get `_2`, `_3`.
+3. **Propose.** `2026-10-12_Receipt_CORNER_MARKET.png` in `/Finance/Receipts/2026/`. Names already taken in the destination get `_2`, `_3`.
 4. **Approve.** Your yes is tied to one exact proposal. If a new scan changes the proposal, the old yes no longer counts.
 5. **Run.** Each file's state is re-checked right before its change, and the run stops if anything moved in the meantime.
 
@@ -41,7 +41,7 @@ You can also just ask, typed or by voice: "clean up my downloads". There are no 
 
 > **Two switches, both off by default.** `plugins enable` turns on the tools and the page's backend. The Desktop toggle turns on the page. With only one on, the page is missing or says its backend is off.
 
-**OCR only is a complete setup.** With no keys at all, everything works on the text it can read. Vision keys, Google sign-in and trying it without a Google account are covered in the [plugin README](hermes-plugin/README.md).
+**OCR only is a complete setup, and the default.** With no keys and no settings, everything works on the text it can read, and nothing is sent anywhere. Vision is off until you turn it on. Vision keys, Google sign-in and trying it without a Google account are covered in the [plugin README](hermes-plugin/README.md).
 
 ## Use it from Claude Code or another MCP host
 
@@ -49,11 +49,11 @@ You can also just ask, typed or by voice: "clean up my downloads". There are no 
 claude mcp add hermes-organizer -- python /path/to/hermes-organizer/run_mcp.py
 ```
 
-The same seven tools and the same gates. The two that can change files are marked, so the host can ask you first. Folders on your computer work right away. Drive access needs the local `hatch_gws_cli` command here: Hermes's Google sign-in only works inside Hermes.
+The same seven tools and the same gates. The two that can change files are marked, so the host can ask you first. Folders on your computer work right away. Google Drive needs Hermes's own sign-in, so it works only inside Hermes; over MCP there is the demo Drive (`ORGANIZER_DRIVE_CHANNEL=demo`).
 
 ## Use it from the command line
 
-Python 3.11 or 3.12 with pip; on 3.13+ use `uv pip` (the OCR package's metadata stops pip there, but the package runs).
+Python 3.11 to 3.14 with pip.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt

@@ -73,7 +73,7 @@ def test_gemini_success_returns_text_and_uses_header_key():
         return FakeResponse(_success_payload())
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=fake_urlopen):
         result = bridge.extract(LOGO_JPG)
     assert "TRANSCRIBED TEXT" in result.text
     assert "DESCRIPTION TEXT" in result.text
@@ -90,7 +90,7 @@ def test_gemini_success_returns_text_and_uses_header_key():
 
 def test_gemini_missing_parts_returns_empty_text_not_crash():
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen",
+    with mock.patch("hermes_organizer.ocr._open_keyed",
                     return_value=FakeResponse({"candidates": []})):
         result = bridge.extract(LOGO_JPG)
     assert result.text == ""
@@ -109,7 +109,7 @@ def test_gemini_429_then_success_retries():
         return FakeResponse(_success_payload())
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=flaky):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=flaky):
         result = bridge.extract(LOGO_JPG)
     assert calls["n"] == 2
     assert "TRANSCRIBED TEXT" in result.text
@@ -121,7 +121,7 @@ def test_gemini_timeout_raises_vision_error():
         raise TimeoutError("The read operation timed out")
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=slow):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=slow):
         with pytest.raises(VisionError):
             bridge.extract(LOGO_JPG)
 
@@ -131,7 +131,7 @@ def test_gemini_persistent_429_raises_rate_limited():
         raise _http_error(req.full_url, 429, b"{}")
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=always_429):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=always_429):
         with pytest.raises(VisionRateLimited):
             bridge.extract(LOGO_JPG)
 
@@ -141,7 +141,7 @@ def test_gemini_400_raises_auth_error_and_sets_flag():
         raise _http_error(req.full_url, 400, b'{"error": "API key not valid"}')
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=bad_key):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=bad_key):
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
     assert bridge.auth_error is not None
@@ -152,56 +152,80 @@ def test_missing_key_raises_without_request(monkeypatch):
     # Fully keyless: no env key AND no stored credential resolves.
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("VISION_API_KEY", raising=False)
-    monkeypatch.setattr(VisionBridge, "_vault_url", lambda self, url: None)
     bridge = VisionBridge(provider="gemini", api_key=None, min_interval=0, backoff_base=0)
     assert not bridge.available()
-    with mock.patch("urllib.request.urlopen") as fake:
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
 
 
-# --- bridge: stored-credential (vault) fallback ---
+# --- bridge: no stored-credential fallback, no outside helper ---
 
-def test_vault_fallback_used_when_no_env_key(monkeypatch):
-    """No env key + a resolving vault: the request goes out on the
-    surrogated URL with no x-goog-api-key header."""
+def test_no_key_means_unavailable_and_no_request(monkeypatch):
+    """No key: unavailable, and no other credential store is consulted."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("VISION_API_KEY", raising=False)
-    fake_url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        "gemini-3.5-flash:generateContent?key=hsurr:fake-surrogate"
-    )
-    monkeypatch.setattr(
-        VisionBridge, "_vault_url", lambda self, url: fake_url)
-    captured = {}
-
-    def fake_urlopen(req, timeout=None):
-        captured["url"] = req.full_url
-        captured["key_header"] = req.get_header("X-goog-api-key")
-        return FakeResponse(_success_payload())
-
-    bridge = VisionBridge(provider="gemini", api_key=None, min_interval=0, backoff_base=0)
-    assert bridge.available()
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-        result = bridge.extract(LOGO_JPG)
-    assert "TRANSCRIBED TEXT" in result.text
-    assert result.engine == "gemini-3.5-flash"
-    assert captured["url"] == fake_url
-    assert captured["key_header"] is None
-
-
-def test_vault_unavailable_raises_auth_error(monkeypatch):
-    """No env key and the vault does not resolve: no request is made."""
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("VISION_API_KEY", raising=False)
-    monkeypatch.setattr(VisionBridge, "_vault_url", lambda self, url: None)
     bridge = VisionBridge(provider="gemini", api_key=None, min_interval=0, backoff_base=0)
     assert not bridge.available()
-    with mock.patch("urllib.request.urlopen") as fake:
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
+
+
+def test_no_code_loads_from_outside_the_package():
+    """Teknium's review, item 5: nothing imports a helper from /opt/muse
+    or adds any outside folder to sys.path."""
+    for folder in ("hermes_organizer", os.path.join("hermes-plugin", "hermes_organizer")):
+        for name in os.listdir(os.path.join(REPO_ROOT, folder)):
+            if name.endswith(".py"):
+                with open(os.path.join(REPO_ROOT, folder, name), encoding="utf-8") as fh:
+                    text = fh.read()
+                assert "/opt/muse" not in text, name
+                assert "dynamic_credentials" not in text, name
+                assert "sys.path.insert" not in text, name
+
+
+def test_a_redirect_is_refused_before_the_key_follows(monkeypatch):
+    """Teknium's review, item 4: a redirect to another host must never
+    receive the key. The keyed opener refuses every redirect."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.append((self.path, self.headers.get("x-goog-api-key")))
+            if self.path.startswith("/start"):
+                self.send_response(307)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        import urllib.request
+        from hermes_organizer import ocr
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/start", data=b"{}",
+            headers={"x-goog-api-key": FAKE_KEY}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as info:
+            ocr._open_keyed(req, timeout=10)
+        assert "redirect refused" in str(info.value)
+    finally:
+        server.shutdown()
+    assert seen == [("/start", FAKE_KEY)]
 
 
 # --- bridge: downscale ---
@@ -223,7 +247,7 @@ def test_large_image_is_downscaled_before_upload(tmp_path):
         return FakeResponse(_success_payload())
 
     bridge = _bridge()
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=fake_urlopen):
         bridge.extract(str(big))
     part = captured["body"]["contents"][0]["parts"][1]["inline_data"]
     assert part["mime_type"] == "image/jpeg"

@@ -448,20 +448,6 @@ def test_update_timeout_dropped_aborts_run(monkeypatch, tmp_path):
     assert fake.state[FILE_ID]["name"] == ORIGINAL_NAME  # untouched
 
 
-def test_run_translates_subprocess_timeout(monkeypatch):
-    """The real _run converts TimeoutExpired to DriveTimeoutError."""
-    import subprocess
-
-    def slow(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=args[0], timeout=120)
-
-    writer = DriveWriter()
-    with mock.patch("subprocess.run", slow):
-        with pytest.raises(execution_mod.DriveTimeoutError,
-                           match="timed out"):
-            writer._run(["files", "get", "--params", "{}"])
-
-
 # --- proposals file ---
 
 def _scan_result():

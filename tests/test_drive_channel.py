@@ -154,27 +154,28 @@ def test_download_writes_the_bytes(hermes, tmp_path):
     assert hermes.calls[0]["url"].endswith("/f1?alt=media")
 
 
-def test_auto_prefers_the_cli_when_it_is_installed(hermes, monkeypatch, tmp_path):
-    monkeypatch.setenv("ORGANIZER_DRIVE_CHANNEL", "auto")
-    cli = tmp_path / "cli"
-    cli.write_text("")
-    monkeypatch.setattr(drive_channel, "DRIVE_CLI", str(cli))
-    assert drive_channel.channel_name() == "cli"
-    monkeypatch.setattr(drive_channel, "DRIVE_CLI", str(tmp_path / "none"))
-    assert drive_channel.channel_name() == "hermes"
+def test_inside_hermes_the_channel_is_always_hermes(hermes, monkeypatch):
+    """Teknium's review, items 3 and 6: no installed program and no
+    environment variable can take Drive away from Hermes's sign-in."""
+    for value in ("cli", "auto", "demo", "ftp"):
+        monkeypatch.setenv("ORGANIZER_DRIVE_CHANNEL", value)
+        assert drive_channel.channel_name() == "hermes"
 
 
-def test_missing_cli_says_how_to_connect(monkeypatch, tmp_path):
-    monkeypatch.setenv("ORGANIZER_DRIVE_CHANNEL", "cli")
-    monkeypatch.setattr(drive_channel, "DRIVE_CLI", str(tmp_path / "none"))
-    with pytest.raises(DriveAuthError, match="not connected"):
+def test_there_is_no_command_line_route_to_drive():
+    """The hatch_gws_cli route is gone, and nothing starts a program."""
+    import inspect
+
+    source = inspect.getsource(drive_channel)
+    assert "hatch_gws_cli" not in source.split('"""', 2)[2]
+    assert "subprocess" not in source
+    assert not hasattr(drive_channel, "DRIVE_CLI")
+
+
+def test_outside_hermes_drive_says_it_needs_hermes(monkeypatch):
+    monkeypatch.delenv("ORGANIZER_DRIVE_CHANNEL", raising=False)
+    with pytest.raises(DriveAuthError, match="Hermes"):
         drive_channel.call(GET)
-
-
-def test_unknown_channel_is_an_error(monkeypatch):
-    monkeypatch.setenv("ORGANIZER_DRIVE_CHANNEL", "ftp")
-    with pytest.raises(ValueError, match="ftp"):
-        drive_channel.channel_name()
 
 
 # --- credentials ---
@@ -192,10 +193,11 @@ def test_vision_keys_come_from_the_secret_scope_in_hermes(monkeypatch):
     from hermes_organizer.ocr import VisionBridge
 
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "another-profile")
-    scope = {"CLOUDFLARE_API_TOKEN": "mine", "CLOUDFLARE_ACCOUNT_ID": "acct"}
+    acct = "0123456789abcdef0123456789abcdef"
+    scope = {"CLOUDFLARE_API_TOKEN": "mine", "CLOUDFLARE_ACCOUNT_ID": acct}
     _fake_scope(monkeypatch, lambda name, default=None: scope.get(name))
     bridge = VisionBridge(provider="cloudflare")
-    assert (bridge.api_token, bridge.account_id) == ("mine", "acct")
+    assert (bridge.api_token, bridge.account_id) == ("mine", acct)
 
 
 def test_a_refused_scope_means_no_key_not_the_environment(monkeypatch):

@@ -2,7 +2,7 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.3.1 (what changed: the repository's CHANGELOG).
+- **Version:** 0.4.0 (what changed: the repository's CHANGELOG).
 - **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
@@ -29,6 +29,8 @@ Type it or say it in voice chat: "Clean up my downloads", "Organize the screensh
 
 No Google account and no keys. Open the Organizer page and click **Scan my Downloads folder**. It reads the 50 newest images and PDFs on the computer Hermes runs on and suggests names. Tick the ones you want, look at the preview, confirm. For any other folder, ask Hermes: "Scan C:\Users\me\Pictures\Phone and propose names."
 
+In chat, Hermes shows you the plan and asks before anything moves: every real run and every undo opens Hermes's own approval prompt with each old name, new name and folder. Your agent cannot answer that prompt for you.
+
 - Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
 - A name that is taken is never overwritten.
 - A file you edited, replaced or moved since the scan is left alone.
@@ -37,11 +39,17 @@ No Google account and no keys. Open the Organizer page and click **Scan my Downl
 
 ## Try it without touching your files
 
-Open the Organizer page and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo. A "Demo Drive" badge shows while it is on.
+**On the page (one click):** open the Organizer page and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo. A "Demo Drive" badge shows while it is on. Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real files. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
 
-Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real files. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
+**In chat, step by step** (the same loop, with the approval prompt):
 
-`demo/demo_flow.py` runs the whole loop in a terminal instead.
+1. Turn the demo on from the page, then ask Hermes: "Scan the demo Drive and show me the proposals."
+2. Pick two files: "Approve the receipt and the invoice."
+3. "Preview the run." Nothing moves; Hermes lists each change.
+4. "Run it." Hermes's approval prompt opens with both old names, new names and folders. Answer yes.
+5. "Check the run," then "Undo it." The undo asks you again, the same way.
+
+**In a terminal:** `python demo/demo_flow.py` runs the whole loop with no Hermes and no Google account. It keeps everything in a temporary folder.
 
 ## Connect Google Drive
 
@@ -60,20 +68,23 @@ It asks for full Drive access. Google's narrower `drive.file` permission covers 
 
 ## Optional: a vision model
 
-**You do not need one.** With no keys, scans use on-device OCR only. A vision model helps with pictures that have little text, like product photos.
+**You do not need one, and it is off until you turn it on.** Scans use on-device OCR only, and nothing is sent anywhere. A vision model helps with pictures that have little text, like product photos. A key you set up for something else never turns it on.
 
-| Provider | Set in Hermes `.env` | Free allowance |
+To turn it on, set the plugin's `vision_provider` setting (Plugins → Hermes Organizer → Settings, or `plugins.entries.hermes-organizer.settings.vision_provider` in `config.yaml`) and add the key to Hermes:
+
+| `vision_provider` | Keys in Hermes | Free allowance |
 |---|---|---|
-| Cloudflare Workers AI (default) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | about 250 images a day |
-| Gemini | `GEMINI_API_KEY`, and set `vision_provider` to `gemini` | about 10 requests a minute |
+| `cloudflare` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | about 250 images a day |
+| `gemini` | `GEMINI_API_KEY` | about 10 requests a minute |
 
-If the daily allowance runs out during a scan, the scan finishes on OCR alone and tells you how many files missed their second look.
+Each key goes only to its own provider: a redirect is refused before anything follows it. If the daily allowance runs out during a scan, the scan finishes on OCR alone and tells you how many files missed their second look.
 
 ## The gates
 
 - **Approval is per file.** There is no approve-all, on any surface.
 - **Approval is for one exact proposal.** A new scan makes new proposals, and an old approval no longer matches.
 - **Execute and undo preview by default.** They write only with `execute: true`, and only a real `true` counts. On the page that is a preview, then a second click.
+- **You confirm every real run and every undo yourself.** In chat, Hermes's approval prompt shows each old name, new name and folder before anything moves. The agent cannot answer it, and an "always" answer covers only that exact set of files. On the page, your own click is the yes.
 - **One run at a time.** A second one is refused, not queued.
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
@@ -82,22 +93,26 @@ An approval ties to one whole operation by a hash: the file, its name and folder
 
 ## What it touches
 
-- **Network:** Google Drive (list, read, create folder, rename and move) through Hermes's sign-in. With a vision key, the images it needs a second look at go to Cloudflare or Google Gemini. No telemetry.
-- **Files:** reads the folders you ask it to scan. Renames and moves only the files you approve, inside the folder you scanned. Writes to its data folder, `<HERMES_HOME>/plugin-data/hermes-organizer/`, and to paths you name. Drive scans keep working copies of the images in a temporary folder.
-- **One file outside Hermes:** if you use Cloudflare for vision, it can read your account ID (not a secret) from `~/.config/hermes-organizer/cloudflare_account_id`.
+- **Network:** Google Drive (list, read, create folder, rename and move) through Hermes's sign-in, and nothing else for Drive. Only when you turn vision on: the images it needs a second look at go to Cloudflare or Google Gemini. No telemetry. The OCR models ship inside the `rapidocr` package; only if one were missing would it be fetched once from RapidOCR's official source and kept only when its fixed checksum matches.
+- **Files:** reads the folders you ask it to scan. Renames and moves only the files you approve, inside the folder you scanned. Everything else it writes (scan reports, proposals, approvals, logs, Drive working copies, HTML reports) goes in its data folder, `<profile home>/plugin-data/hermes-organizer/`; a path outside it is refused, including `..` and links that lead out.
+- **No files outside Hermes:** inside Hermes it reads no file in your home folder. (The standalone command line, outside Hermes, can read a Cloudflare account ID from `~/.config/hermes-organizer/cloudflare_account_id`.)
 - **What is in those files:** a record of which scanned file is where now, so undo can find it. Scan reports contain the text read from your images, which can include personal details. They stay on your machine. Your agent, and so your model provider, sees a short excerpt of each.
-- **Commands:** if a `hatch_gws_cli` command is installed (a development setup), Drive calls use it instead of Hermes's sign-in.
-- **Dependencies:** `pydantic` and `rapidocr-onnxruntime`, which includes its OCR models. Nothing binary ships in this repository.
+- **Commands:** none. It starts no other program and loads no code from outside its own folder.
+- **Dependencies:** `pydantic`, `rapidocr` 3.10.1 and `onnxruntime`, which run on Python 3.8 to 3.14. The three OCR models inside `rapidocr` are checked against SHA-256 values fixed in the plugin before they load. Nothing binary ships in this repository.
 
 ## Settings
 
+Settings belong to each Hermes profile. Inside Hermes the plugin reads no environment variable.
+
 | Setting | Default | |
 |---|---|---|
-| `vision_provider` | `cloudflare` | or `gemini` |
+| `vision_provider` | `off` | `cloudflare` or `gemini` turns vision on |
+| `gemini_model` | `gemini-3.5-flash` | used only with `gemini` |
+| `cloudflare_model` | `@cf/meta/llama-3.2-11b-vision-instruct` | used only with `cloudflare` |
 | `approval_required` | on | shown for transparency; always on |
 | `confidence_threshold` | `0.60` | shown for transparency; locked |
 
-Two environment variables: `ORGANIZER_DATA_DIR` moves the data folder. `ORGANIZER_DRIVE_CHANNEL` picks how Drive is reached: `auto` (default), `hermes`, `cli` or `demo`.
+Outside Hermes (the command line, tests), `ORGANIZER_DATA_DIR` moves the data folder, `ORGANIZER_DRIVE_CHANNEL=demo` picks the demo Drive, and `VISION_PROVIDER` stands in for the setting.
 
 ## Limits
 

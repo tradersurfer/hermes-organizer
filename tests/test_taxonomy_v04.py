@@ -131,8 +131,8 @@ def test_mock_scan_v04():
     assert len(results) == 10
     expected_originals = {
         "IMG_0042_receipt.png": ("Receipt", 0.80),
-        "IMG_0043_invoice.png": ("Invoice", 0.79),
-        "IMG_0099_contract.png": ("Contract", 0.84),
+        "IMG_0043_invoice.png": ("Invoice", 0.87),
+        "IMG_0099_contract.png": ("Contract", 0.86),
         "Screenshot_code.png": ("Code Screenshot", 0.78),
         "scan_whiteboard.png": ("Whiteboard Brainstorm", 0.83),
     }

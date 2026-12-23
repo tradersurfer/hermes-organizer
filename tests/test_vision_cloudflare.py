@@ -30,7 +30,7 @@ from hermes_organizer.ocr import (  # noqa: E402
 )
 
 FAKE_TOKEN = "test-cf-token-123"
-FAKE_ACCOUNT = "test-acct-123"
+FAKE_ACCOUNT = "0123456789abcdef0123456789abcdef"
 LOGO_JPG = os.path.join(REPO_ROOT, "samples", "drive", "logo.jpg")
 
 CF_URL = (
@@ -90,7 +90,7 @@ def test_cloudflare_success_returns_text_and_uses_bearer_token(monkeypatch):
         return FakeResponse(_success_payload())
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=fake_urlopen):
         result = bridge.extract(LOGO_JPG)
     assert "TRANSCRIBED TEXT" in result.text
     assert "DESCRIPTION TEXT" in result.text
@@ -113,7 +113,7 @@ def test_cloudflare_success_returns_text_and_uses_bearer_token(monkeypatch):
 
 def test_cloudflare_missing_result_returns_empty_text_not_crash(monkeypatch):
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen",
+    with mock.patch("hermes_organizer.ocr._open_keyed",
                     return_value=FakeResponse({"result": {}})):
         result = bridge.extract(LOGO_JPG)
     assert result.text == ""
@@ -138,7 +138,7 @@ def test_cloudflare_3036_daily_limit_raises_once_no_retries(monkeypatch):
         )
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=limited):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=limited):
         with pytest.raises(VisionDailyLimit) as excinfo:
             bridge.extract(LOGO_JPG)
     assert calls["n"] == 1
@@ -162,7 +162,7 @@ def test_cloudflare_3040_capacity_retries_then_raises(monkeypatch):
         )
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=busy):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=busy):
         with pytest.raises(VisionRateLimited):
             bridge.extract(LOGO_JPG)
     assert calls["n"] == 4
@@ -178,7 +178,7 @@ def test_cloudflare_429_then_success_retries(monkeypatch):
         return FakeResponse(_success_payload())
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=flaky):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=flaky):
         result = bridge.extract(LOGO_JPG)
     assert calls["n"] == 2
     assert "TRANSCRIBED TEXT" in result.text
@@ -192,7 +192,7 @@ def test_cloudflare_5xx_retries_then_raises_overloaded(monkeypatch):
         raise _http_error(req.full_url, 500, b'{"error": "boom"}')
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=broken):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=broken):
         with pytest.raises(VisionOverloaded):
             bridge.extract(LOGO_JPG)
     assert calls["n"] == 4
@@ -203,7 +203,7 @@ def test_cloudflare_timeout_raises_vision_error(monkeypatch):
         raise TimeoutError("The read operation timed out")
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=slow):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=slow):
         with pytest.raises(VisionError):
             bridge.extract(LOGO_JPG)
 
@@ -219,7 +219,7 @@ def test_cloudflare_403_terms_not_agreed_names_it(monkeypatch):
         )
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=forbidden):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=forbidden):
         with pytest.raises(VisionAuthError) as excinfo:
             bridge.extract(LOGO_JPG)
     assert "5016" in str(excinfo.value) or "terms" in str(excinfo.value).lower()
@@ -229,17 +229,17 @@ def test_cloudflare_403_terms_not_agreed_names_it(monkeypatch):
 
 # --- bridge: provider selection and credentials ---
 
-def test_provider_defaults_to_cloudflare(monkeypatch):
+def test_vision_is_off_by_default(monkeypatch):
+    """Teknium's recommendation: a key found for something else must not
+    start vision. With no setting, the bridge refuses to be built."""
     monkeypatch.delenv("VISION_PROVIDER", raising=False)
-    monkeypatch.setattr(
-        "hermes_organizer.ocr._read_account_id_file", lambda: None
-    )
-    bridge = VisionBridge(api_key="test-token-123", min_interval=0, backoff_base=0)
-    assert bridge.provider == "cloudflare"
-    assert bridge.engine_label == "cloudflare-llama-3.2-11b-vision"
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", FAKE_TOKEN)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_ACCOUNT)
+    with pytest.raises(ValueError):
+        VisionBridge(min_interval=0, backoff_base=0)
 
 
-def test_provider_switches_on_vision_provider_env(monkeypatch):
+def test_provider_comes_from_the_setting(monkeypatch):
     monkeypatch.setenv("VISION_PROVIDER", "cloudflare")
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", FAKE_TOKEN)
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_ACCOUNT)
@@ -249,10 +249,30 @@ def test_provider_switches_on_vision_provider_env(monkeypatch):
     assert bridge.engine_label == "cloudflare-llama-3.2-11b-vision"
 
 
+def test_inside_hermes_the_setting_wins_over_the_environment(monkeypatch):
+    """Teknium's review, item 6: settings are per profile. A bound
+    settings reader is used and the shared environment is ignored."""
+    from hermes_organizer import settings
+
+    monkeypatch.setenv("VISION_PROVIDER", "cloudflare")
+    settings.bind(lambda key, default: default)
+    assert settings.vision_provider() == "off"
+    settings.bind(lambda key, default: "gemini" if key == "vision_provider" else default)
+    assert settings.vision_provider() == "gemini"
+
+
 def test_unknown_provider_raises_value_error(monkeypatch):
     monkeypatch.setenv("VISION_PROVIDER", "bogus")
     with pytest.raises(ValueError):
         VisionBridge(min_interval=0, backoff_base=0)
+
+
+def test_account_id_must_be_plain_hex(monkeypatch):
+    """The account ID goes into the request path, next to the token."""
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", FAKE_TOKEN)
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "../../user/tokens")
+    with pytest.raises(ValueError):
+        VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
 
 
 def test_cloudflare_missing_credentials_raises_without_request(monkeypatch):
@@ -264,7 +284,7 @@ def test_cloudflare_missing_credentials_raises_without_request(monkeypatch):
     )
     bridge = VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
     assert not bridge.available()
-    with mock.patch("urllib.request.urlopen") as fake:
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError) as excinfo:
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
@@ -282,7 +302,7 @@ def test_cloudflare_missing_account_only_raises_without_request(monkeypatch):
     )
     bridge = VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
     assert not bridge.available()
-    with mock.patch("urllib.request.urlopen") as fake:
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
@@ -293,21 +313,32 @@ def test_cloudflare_account_id_from_config_file(monkeypatch, tmp_path):
     import hermes_organizer.ocr as ocr_mod
 
     cfg = tmp_path / "cloudflare_account_id"
-    cfg.write_text("file-acct-999\n", encoding="utf-8")
+    cfg.write_text("abcdefabcdefabcdefabcdefabcdef99\n", encoding="utf-8")
     monkeypatch.setattr(ocr_mod, "_CLOUDFLARE_ACCOUNT_ID_FILE", str(cfg))
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", FAKE_TOKEN)
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
     monkeypatch.delenv("VISION_PROVIDER", raising=False)
     bridge = VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
-    assert bridge.account_id == "file-acct-999"
+    assert bridge.account_id == "abcdefabcdefabcdefabcdefabcdef99"
     assert bridge.available()
+
+
+def test_the_account_id_file_is_never_read_inside_hermes(monkeypatch, tmp_path):
+    """The file sits in the home folder, shared by every profile."""
+    import hermes_organizer.ocr as ocr_mod
+
+    cfg = tmp_path / "cloudflare_account_id"
+    cfg.write_text("abcdefabcdefabcdefabcdefabcdef99\n", encoding="utf-8")
+    monkeypatch.setattr(ocr_mod, "_CLOUDFLARE_ACCOUNT_ID_FILE", str(cfg))
+    monkeypatch.setattr(ocr_mod, "in_hermes", lambda: True)
+    assert ocr_mod._read_account_id_file() is None
 
 
 def test_cloudflare_account_id_env_wins_over_config_file(monkeypatch, tmp_path):
     import hermes_organizer.ocr as ocr_mod
 
     cfg = tmp_path / "cloudflare_account_id"
-    cfg.write_text("file-acct-999\n", encoding="utf-8")
+    cfg.write_text("abcdefabcdefabcdefabcdefabcdef99\n", encoding="utf-8")
     monkeypatch.setattr(ocr_mod, "_CLOUDFLARE_ACCOUNT_ID_FILE", str(cfg))
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", FAKE_TOKEN)
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_ACCOUNT)
@@ -316,47 +347,14 @@ def test_cloudflare_account_id_env_wins_over_config_file(monkeypatch, tmp_path):
     assert bridge.account_id == FAKE_ACCOUNT
 
 
-def test_cloudflare_vault_token_used_when_no_env_token(monkeypatch):
-    """No env token: the stored custom.cloudflare credential attaches
-    via the authd surrogate instead of failing."""
+def test_no_token_means_unavailable_and_no_request(monkeypatch):
+    """No token: unavailable. No other credential store is consulted."""
     monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_ACCOUNT)
     monkeypatch.delenv("VISION_PROVIDER", raising=False)
-    monkeypatch.setattr(
-        "hermes_organizer.ocr._read_account_id_file", lambda: None
-    )
-    monkeypatch.setattr(VisionBridge, "_vault_token_ready", lambda self: True)
-
-    def fake_apply(self, req):
-        req.add_header("Authorization", "Bearer hsurr:test-token")
-
-    monkeypatch.setattr(VisionBridge, "_apply_vault_bearer", fake_apply)
-    captured = {}
-
-    def fake_urlopen(req, timeout=None):
-        captured["auth_header"] = req.get_header("Authorization")
-        return FakeResponse(_success_payload())
-
-    bridge = VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
-    assert bridge.available()
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-        result = bridge.extract(LOGO_JPG)
-    assert "TRANSCRIBED TEXT" in result.text
-    assert captured["auth_header"] == "Bearer hsurr:test-token"
-
-
-def test_cloudflare_vault_unavailable_raises_without_request(monkeypatch):
-    """No env token and no stored credential: unavailable, no request."""
-    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", FAKE_ACCOUNT)
-    monkeypatch.delenv("VISION_PROVIDER", raising=False)
-    monkeypatch.setattr(
-        "hermes_organizer.ocr._read_account_id_file", lambda: None
-    )
-    monkeypatch.setattr(VisionBridge, "_vault_token_ready", lambda self: False)
     bridge = VisionBridge(provider="cloudflare", min_interval=0, backoff_base=0)
     assert not bridge.available()
-    with mock.patch("urllib.request.urlopen") as fake:
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
@@ -381,7 +379,7 @@ def test_cloudflare_large_image_is_downscaled_before_upload(monkeypatch, tmp_pat
         return FakeResponse(_success_payload())
 
     bridge = _bridge(monkeypatch)
-    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch("hermes_organizer.ocr._open_keyed", side_effect=fake_urlopen):
         bridge.extract(str(big))
     url = captured["body"]["messages"][0]["content"][1]["image_url"]["url"]
     assert url.startswith("data:image/jpeg;base64,")

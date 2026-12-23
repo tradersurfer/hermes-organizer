@@ -120,6 +120,10 @@ class _Ctx:
     def __init__(self, settings=None):
         self.settings = settings or {}
         self.tools, self.skills, self.blueprints = [], {}, {}
+        self.hooks = {}
+
+    def register_hook(self, name, callback, **kwargs):
+        self.hooks.setdefault(name, []).append(callback)
 
     def get_config(self, key, default=None):
         return self.settings.get(key, default)
@@ -145,14 +149,29 @@ def test_register_provides_the_three_skills():
         assert yaml.safe_load(front)["name"] == name
 
 
-def test_register_applies_the_vision_provider_setting():
+def test_settings_are_read_per_call_from_the_host():
+    """Teknium's review, item 6: the host's settings are read at the
+    moment of each call, so each profile gets its own."""
     plugin = _load_plugin()
-    before = plugin.tools.CONFIG["vision_provider"]
+    values = {"vision_provider": "gemini"}
+    plugin.register(_Ctx(values))
     try:
-        plugin.register(_Ctx({"vision_provider": "gemini"}))
-        assert plugin.tools.CONFIG["vision_provider"] == "gemini"
+        assert plugin.tools.settings.vision_provider() == "gemini"
+        values["vision_provider"] = "off"
+        assert plugin.tools.settings.vision_provider() == "off"
     finally:
-        plugin.tools.CONFIG["vision_provider"] = before
+        plugin.tools.settings.bind(None)
+
+
+def test_register_adds_the_approval_hook():
+    plugin = _load_plugin()
+    ctx = _Ctx()
+    plugin.register(ctx)
+    try:
+        assert "pre_tool_call" in ctx.hooks
+        assert plugin.tools.APPROVAL_HOOK_REGISTERED
+    finally:
+        plugin.tools.settings.bind(None)
 
 
 def test_scheduled_scan_cannot_approve_or_execute():

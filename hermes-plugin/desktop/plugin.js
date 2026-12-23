@@ -1,4 +1,4 @@
-// Hermes Organizer — live page (v0.3.1).
+// Hermes Organizer — live page (v0.4.0).
 //
 // A single ESM file, loaded uncompiled. It imports only the three
 // specifiers the loader resolves and builds UI with jsx()/jsxs() calls
