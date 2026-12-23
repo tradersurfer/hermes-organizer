@@ -13,3 +13,4 @@ From the Hermes catalog review (NousResearch/hermes-agent#174458). Check a chang
 9. **Anything that sends data out is off** until the user turns it on.
 10. **Support the Python versions Hermes runs**, newest included. Test on them.
 11. **No version bump while a review is open** except the one that answers it.
+12. **Test the update, not only the install.** Hermes swaps the page code live and keeps other modules in memory.

@@ -32,6 +32,7 @@ Teknium's review of NousResearch/hermes-agent#174458, and what we found while fi
 
 - Using Cloudflare or Gemini? Set `vision_provider` in the plugin's settings. It is `off` now.
 - `ORGANIZER_DATA_DIR` and `ORGANIZER_DRIVE_CHANNEL` do nothing inside Hermes any more.
+- Fixed: updating the plugin while Hermes was running left the Organizer page with "The Organizer's backend is off" until a gateway restart. The page now loads the updated engine itself.
 
 ## 0.3.1
 

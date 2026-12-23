@@ -206,7 +206,7 @@ def _load_tools():
         if loaded is not None and Path(
                 getattr(loaded, "__file__", None) or "").resolve() != init:
             name = "hermes_organizer_plugin"
-        for stale in [n for n in sys.modules
+        for stale in [n for n in list(sys.modules)  # imports run concurrently
                       if n == name or n.startswith(name + ".")]:
             sys.modules.pop(stale, None)
         spec = importlib.util.spec_from_file_location(
