@@ -189,6 +189,10 @@ def _load_tools():
     The plugin directory may be hyphenated, so it is loaded by path.
     Cached after the first load. ``hermes_plugin`` is a generic name:
     when another plugin already holds it, this one uses its own.
+
+    After an update Hermes re-imports this file but leaves the engine it
+    loaded in ``sys.modules``. So the first load here always reads the
+    engine from disk, and never reuses one an older version left behind.
     """
     global _TOOLS, _TOOLS_ERROR
     if _TOOLS is not None:
@@ -201,13 +205,15 @@ def _load_tools():
         loaded = sys.modules.get(name)
         if loaded is not None and Path(
                 getattr(loaded, "__file__", None) or "").resolve() != init:
-            name, loaded = "hermes_organizer_plugin", None
-        if loaded is None:
-            spec = importlib.util.spec_from_file_location(
-                name, init, submodule_search_locations=[str(_PLUGIN_DIR)])
-            pkg = importlib.util.module_from_spec(spec)
-            sys.modules[name] = pkg
-            spec.loader.exec_module(pkg)
+            name = "hermes_organizer_plugin"
+        for stale in [n for n in sys.modules
+                      if n == name or n.startswith(name + ".")]:
+            sys.modules.pop(stale, None)
+        spec = importlib.util.spec_from_file_location(
+            name, init, submodule_search_locations=[str(_PLUGIN_DIR)])
+        pkg = importlib.util.module_from_spec(spec)
+        sys.modules[name] = pkg
+        spec.loader.exec_module(pkg)
         _TOOLS = importlib.import_module(f"{name}.tools")
         return _TOOLS, None
     except Exception as exc:  # noqa: BLE001 - degraded, never crash the API
