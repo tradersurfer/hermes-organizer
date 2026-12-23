@@ -509,9 +509,8 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             })
             continue
         source = entry.get("source_folder_ids")
-        if source is not None and (
-                set(current_parents) != set(source)
-                or current.get("name") != entry["original_name"]):
+        if current.get("name") != entry["original_name"] or (
+                source is not None and set(current_parents) != set(source)):
             # The yes was for a file with this name in this folder.
             result["refused"].append(
                 f"{entry['original_name']!r}: it was moved or renamed on "
@@ -860,6 +859,11 @@ def rollback(log_path: str, drive: DriveWriter, *,
         name = record["original_name"]
         parents = record["original_parent_ids"]
         current_parents = list(current.get("parents", []))
+        if current.get("name") not in (name, record["new_name"]):
+            # The yes was for the name in the log.
+            failed("it was renamed again after the run, so it was left as "
+                   "it is")
+            continue
         if (current.get("name") != name
                 or set(current_parents) != set(parents)):
             try:

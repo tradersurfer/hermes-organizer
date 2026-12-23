@@ -27,7 +27,7 @@ ORGANIZER_SCAN = {
         "properties": {
             "folder": {"type": "string", "description": "A folder on this computer: 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
             "drive_folder_id": {"type": "string", "description": "Drive folder ID to scan (read-only list + download working copies)."},
-            "download_dir": {"type": "string", "description": "Where Drive working copies go (Drive scans only). Defaults to a temp dir."},
+            "download_dir": {"type": "string", "description": "Folder name inside the Organizer's data folder to keep Drive working copies in (Drive scans only). Left out, they are removed after the scan."},
             "limit": {"type": "integer", "description": "Max files. Drive: default 10. A folder on this computer: all, or the newest this many."},
             "vision": {"type": "string", "description": "'off' (OCR only), 'auto' (review/thin-text files only, default), or 'always'. Vision runs only when the user turned it on in the plugin's settings; this can turn it down, never on."},
             "only_new": {"type": "boolean", "description": "True = skip files an earlier only_new scan already covered and that have not changed. For repeated or scheduled scans."},

@@ -117,6 +117,6 @@ Edit the core in `hermes_organizer/`, then run `python scripts/build_plugin_core
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it works, and what the approval model does and does not protect against
-- [CHANGELOG.md](CHANGELOG.md) · [docs/HISTORY.md](docs/HISTORY.md)
+- [CHANGELOG.md](CHANGELOG.md) · [docs/HISTORY.md](docs/HISTORY.md) · [rules every change follows](docs/REVIEW_RULES.md)
 
 MIT license.

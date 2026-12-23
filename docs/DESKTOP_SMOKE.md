@@ -23,4 +23,4 @@ Since 0.4.0 the plugin reads no environment variable inside Hermes, so the old `
 
 **Finish:** click **Leave the demo** on the page.
 
-The 0.3.0 steps were run by script in the real Desktop app on Linux on 2026-12-21. The 0.4.0 steps (the approval prompt, the page's demo button) have not been run in the Desktop app yet. Windows and macOS have not been run yet.
+The 0.3.0 steps were run by script in the real Desktop app on Linux on 2026-12-21. The 0.4.0 approval prompt was run the same way on 2026-12-22, on copied files: an agent approved its own plan and ran it, Reject changed nothing, Run moved 3 files, and the undo asked again. Windows and macOS have not been run yet.

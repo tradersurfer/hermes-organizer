@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
+import shutil
 import sys
 
 # ---------------------------------------------------------------- core import
@@ -56,12 +58,13 @@ try:
         from hermes_organizer import (  # noqa: E402
             board, drive_channel, execution as _execution, local_drive,
             settings, workspace)
+        from hermes_organizer.credentials import in_hermes  # noqa: E402
         from hermes_organizer.guards import credential_problem  # noqa: E402
         from hermes_organizer.indexer import DriveIndexer  # noqa: E402
         from hermes_organizer.ocr import VisionBridge  # noqa: E402
         from hermes_organizer.proposals import (  # noqa: E402
             build_approvals, load_approvals, load_proposals,
-            subset_proposals, write_proposals)
+            match_approvals, subset_proposals, write_proposals)
         from hermes_organizer.report import (  # noqa: E402
             build_image_lookup, render_html)
         from hermes_organizer.schemas import OrganizerResult  # noqa: E402
@@ -71,12 +74,13 @@ try:
         from .hermes_organizer import (
             board, drive_channel, execution as _execution, local_drive,
             settings, workspace)
+        from .hermes_organizer.credentials import in_hermes
         from .hermes_organizer.guards import credential_problem
         from .hermes_organizer.indexer import DriveIndexer
         from .hermes_organizer.ocr import VisionBridge
         from .hermes_organizer.proposals import (
             build_approvals, load_approvals, load_proposals,
-            subset_proposals, write_proposals)
+            match_approvals, subset_proposals, write_proposals)
         from .hermes_organizer.report import build_image_lookup, render_html
         from .hermes_organizer.schemas import OrganizerResult
         from .hermes_organizer.watcher import (
@@ -243,22 +247,42 @@ def _compact(result) -> dict:
 # approval with organizer_approve, but it cannot answer this prompt.
 # Teknium's review of NousResearch/hermes-agent#174458, item 1.
 APPROVAL_TOOLS = ("organizer_execute", "organizer_rollback")
+# The most one prompt lists. Every file in a run is named, so a bigger run
+# is not asked about at all: it goes in smaller batches, or on the page.
 _PROMPT_LINES = 25
-# Set by register() once the hook is in place. Inside Hermes, a real run
-# from chat is refused without it; the Desktop page's own buttons are the
-# user's yes and pass ``approved_in_pane=True``.
+# Set by register() once the hook is in place. The Desktop page's own
+# buttons are the user's yes and pass ``approved_in_pane=True``.
 APPROVAL_HOOK_REGISTERED = False
+# What the last prompt for each call showed, as a digest. A real run spends
+# its entry and must match it, so files edited while the prompt was open,
+# and calls that never went through the hook, change nothing.
+_ASKED: dict[str, str] = {}
 
 
-def _unasked_run_refusal(kwargs: dict) -> str | None:
-    """Why a real run may not go ahead here, or None."""
+def _call_key(name: str, args: dict) -> str:
+    return name + json.dumps(args, sort_keys=True, default=str)
+
+
+def _unasked_run_refusal(name: str, args: dict, digest: str,
+                         kwargs: dict) -> str | None:
+    """Why this real run may not go ahead, or None."""
     if kwargs.get("approved_in_pane") is True:
         return None
-    if settings is not None and settings.bound() and not APPROVAL_HOOK_REGISTERED:
+    if not (settings.bound() or in_hermes()):
+        return None  # the command line and the MCP server ask on their own
+    if not APPROVAL_HOOK_REGISTERED:
         return ("This Hermes could not register the Organizer's approval "
                 "prompt, so real runs from chat are off. Approve and run "
                 "from the Organizer page in Hermes Desktop instead. Nothing "
                 "was renamed or moved.")
+    shown = _ASKED.pop(_call_key(name, args), None)
+    if shown is None:
+        return ("The user was not asked about this run in Hermes's approval "
+                "prompt, so nothing was renamed or moved.")
+    if shown != digest:
+        return ("The files behind this run changed while the user was being "
+                "asked, so it is not what was shown to them. Nothing was "
+                "renamed or moved. Preview it again, then ask again.")
     return None
 
 
@@ -269,52 +293,63 @@ def _bare_tool_name(tool_name) -> str:
     return name
 
 
-def _folder_label(store: dict | None, folder_id: str) -> str:
-    if store:
-        try:
-            rel = local_drive._folder_rel(folder_id)  # noqa: SLF001
-        except Exception:  # noqa: BLE001 - a label only
-            return "its folder before the run"
-        return os.path.join(store["root"], rel) if rel else store["root"]
-    return "its folder before the run"
+def _shown(text) -> str:
+    """A name as one safe line. A file name can hold line breaks, or marks
+    that reverse the text after them, and pass for another line."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}"
+                   for c in str(text))
 
 
-def _describe_run(args: dict) -> tuple[list[str], str, str]:
-    """(lines, digest, place) for a real organizer_execute call: exactly
-    the approved entries the run is bound to, from the files it reads."""
-    proposals_doc = load_proposals(_path(args, "proposals_path"))
-    approvals_doc = load_approvals(_path(args, "approvals_path"))
+def _digest(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def _describe_run(proposals_doc: dict, approvals_doc: dict,
+                  args: dict) -> tuple[list[str], str, str]:
+    """(lines, digest, place) for a real organizer_execute call.
+
+    Read from the proposals the run acts on. The approvals file only says
+    yes or no: names written there are not shown, because they are not
+    what runs.
+    """
+    entries, problems = match_approvals(proposals_doc, approvals_doc)
+    if problems:
+        raise ValueError(" ".join(problems))
     store = proposals_doc.get("store")
-    entries = [e for e in approvals_doc.get("proposals", [])
-               if e.get("approved") is True and e.get("proposal_hash")]
-    lines = [f"{e.get('original_name')} -> {e.get('proposed_filename')} "
-             f"(into {e.get('target_folder_path')})" for e in entries]
-    digest = hashlib.sha256("\n".join(sorted(
-        e["proposal_hash"] for e in entries)).encode()).hexdigest()[:16]
-    place = (f"in {store['root']} on this computer" if store
-             else "in Google Drive")
-    return lines, digest, place
+    root = args.get("root_folder_id", "root")
+    place = f"in {_shown(store['root'])} on this computer" if store \
+        else "in Google Drive"
+    if not store and root != "root":
+        place += f", inside the folder with ID {_shown(root)}"
+    lines = [f"{_shown(e['original_name'])} -> "
+             f"{_shown(e['proposed_filename'])} "
+             f"(into {_shown(e['target_folder_path'])})" for e in entries]
+    return lines, _digest(place, [
+        [e["file_id"], e["original_name"], e["proposed_filename"],
+         e["target_folder_path"], e.get("source_folder_ids")]
+        for e in entries]), place
 
 
-def _describe_undo(args: dict) -> tuple[list[str], str, str]:
+def _describe_undo(records: list[dict]) -> tuple[list[str], str, str]:
     """(lines, digest, place) for a real organizer_rollback call: every
     change still in force in the log, newest first, as it will be undone."""
-    records = _execution.load_log(_path(args, "log_path"))
     store = local_drive.store_of_log(records)
     active = list(reversed(_execution.active_records(records)))
-    lines = []
+    place = f"in {_shown(store['root'])} on this computer" if store \
+        else "in Google Drive"
+    lines, changes = [], []
     for r in active:
-        parents = r.get("original_parent_ids") or []
-        where = (_folder_label(store, parents[0]) if parents
-                 else "its folder before the run")
-        lines.append(f"{r.get('new_name')} -> {r.get('original_name')} "
-                     f"(back to {where})")
-    digest = hashlib.sha256("\n".join(
-        f"{r.get('file_id')}|{r.get('proposal_hash')}|{r.get('timestamp')}"
-        for r in active).encode()).hexdigest()[:16]
-    place = (f"in {store['root']} on this computer" if store
-             else "in Google Drive")
-    return lines, digest, place
+        parents = r["original_parent_ids"]
+        if store:
+            where = os.path.join(store["root"], *(
+                local_drive._folder_rel(p) for p in parents))  # noqa: SLF001
+        else:
+            where = "the folder it came from, ID " + ", ".join(parents)
+        lines.append(f"{_shown(r['new_name'])} -> "
+                     f"{_shown(r['original_name'])} (back to {_shown(where)})")
+        changes.append([r["file_id"], r["new_name"], r["original_name"],
+                        parents, r.get("timestamp")])
+    return lines, _digest(place, changes), place
 
 
 def approval_request(tool_name, args) -> dict | None:
@@ -323,10 +358,10 @@ def approval_request(tool_name, args) -> dict | None:
     A real run (``execute: true``) of organizer_execute or
     organizer_rollback gets ``{"action": "approve"}``: Hermes asks the
     user, showing every old name, new name and folder, and runs the call
-    only on their yes. The rule key carries a digest of this exact
-    operation, so an "always" answer can never cover a different set of
-    files. A dry run, and every other tool, gets None. A plan that cannot
-    be read is blocked rather than waved through.
+    only on their yes. The rule key is new every time, so an "always"
+    answer never covers a later run. A dry run, and every other tool, gets
+    None. A run that would be refused, or cannot be read or shown in full,
+    is blocked with the reason instead of being put to the user.
     """
     name = _bare_tool_name(tool_name)
     if name not in APPROVAL_TOOLS or _CORE is None:
@@ -338,30 +373,46 @@ def approval_request(tool_name, args) -> dict | None:
             return None
     if not isinstance(args, dict) or args.get("execute", False) is False:
         return None
+
+    def block(why: str) -> dict:
+        return {"action": "block",
+                "message": f"{why} Nothing was renamed or moved."}
+
     try:
         if name == "organizer_execute":
-            lines, digest, place = _describe_run(args)
-            head = (f"Hermes Organizer wants to rename and move "
-                    f"{len(lines)} file(s) {place}:")
+            lines, digest, place = _describe_run(
+                load_proposals(_path(args, "proposals_path")),
+                load_approvals(_path(args, "approvals_path")), args)
+            what = "rename and move"
         else:
-            lines, digest, place = _describe_undo(args)
-            head = (f"Hermes Organizer wants to undo {len(lines)} "
-                    f"change(s) {place}:")
+            lines, digest, place = _describe_undo(
+                _execution.load_log(_path(args, "log_path")))
+            what = "undo the changes to"
     except Exception as exc:  # noqa: BLE001 - fail closed, never wave through
-        return {"action": "block", "message": (
-            f"Hermes Organizer could not read what {name} would change, so "
-            f"it did not run ({exc}). Nothing was renamed or moved.")}
+        return block(f"{name} did not run: {exc}.")
     if not lines:
-        # Nothing to change: the tool itself refuses, with no write.
-        return None
-    shown = lines[:_PROMPT_LINES]
-    more = len(lines) - len(shown)
-    message = "\n".join([head, *(f"  {line}" for line in shown)]
-                        + ([f"  ...and {more} more"] if more else [])
-                        + ["Nothing is deleted, and one undo puts every "
-                           "file back."])
-    return {"action": "approve", "message": message,
-            "rule_key": f"hermes-organizer:{name}:{digest}"}
+        return block("There is nothing to undo." if name.endswith("rollback")
+                     else "No file in this plan is approved.")
+    if len(lines) > _PROMPT_LINES:
+        return block(
+            f"This covers {len(lines)} files, and Hermes's approval prompt "
+            f"lists them {_PROMPT_LINES} at a time so the user can read "
+            "every name. " + (
+                "Undo it from the Organizer page in Hermes Desktop."
+                if name.endswith("rollback") else
+                "Approve a smaller batch with organizer_approve "
+                "(batch_proposals_path), or run it from the Organizer page "
+                "in Hermes Desktop."))
+    _ASKED[_call_key(name, args)] = digest
+    files = "1 file" if len(lines) == 1 else f"{len(lines)} files"
+    return {"action": "approve",
+            "message": "\n".join([
+                f"Hermes Organizer wants to {what} {files} {place}:",
+                *(f"  {line}" for line in lines),
+                "Nothing is deleted." if name.endswith("rollback") else
+                "Nothing is deleted, and one undo puts every file back."]),
+            "rule_key": f"hermes-organizer:{name}:{digest}:"
+                        f"{secrets.token_hex(4)}"}
 
 
 # ---------------------------------------------------------------- tools
@@ -439,15 +490,20 @@ def organizer_scan(args, **kwargs) -> str:
         audit_log = _path(parsed, "audit_log")
         store = look_only = None
         if drive_folder_id:
-            # Working copies stay inside the plugin's data folder too.
-            download_dir = (_path(parsed, "download_dir")
-                            or workspace.subfolder("drive-copies",
-                                                   workspace.stamp()))
+            # Working copies stay inside the plugin's data folder too, and
+            # go once they are read, unless a folder was asked for.
+            keep = _path(parsed, "download_dir")
+            download_dir = keep or workspace.subfolder(
+                "drive-copies", workspace.stamp())
             os.makedirs(download_dir, exist_ok=True)
             limit = int(parsed.get("limit", 10))
-            results = scan_drive_sample(
-                DriveIndexer(), download_dir, limit, audit_log,
-                folder_id=drive_folder_id, **shared)
+            try:
+                results = scan_drive_sample(
+                    DriveIndexer(), download_dir, limit, audit_log,
+                    folder_id=drive_folder_id, **shared)
+            finally:
+                if not keep:
+                    shutil.rmtree(download_dir, ignore_errors=True)
             source = (f"Google Drive folder {drive_folder_id} "
                       f"(read-only, limit {limit})")
         else:
@@ -640,7 +696,9 @@ def organizer_execute(args, **kwargs) -> str:
                 "note": "Dry-run only — nothing was renamed, moved, or "
                         "created. Pass execute: true to perform this plan.",
             })
-        refusal = _unasked_run_refusal(kwargs)
+        refusal = _unasked_run_refusal(
+            "organizer_execute", parsed,
+            _describe_run(proposals_doc, approvals_doc, parsed)[1], kwargs)
         if refusal:
             return _err(refusal)
         activity = workspace.Activity("execute")
@@ -730,11 +788,13 @@ def organizer_rollback(args, **kwargs) -> str:
         if not log_path:
             return _err("Pass 'log_path'.")
         do_execute = _flag(parsed, "execute")
+        records = _execution.load_log(log_path)
         if do_execute:
-            refusal = _unasked_run_refusal(kwargs)
+            refusal = _unasked_run_refusal(
+                "organizer_rollback", parsed, _describe_undo(records)[1],
+                kwargs)
             if refusal:
                 return _err(refusal)
-        records = _execution.load_log(log_path)
         store = local_drive.store_of_log(records)
         token = (_execution.mint_write_token(_execution.hashes_of(
             _execution.active_records(records))) if do_execute else None)

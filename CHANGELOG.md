@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.4.0
+
+Teknium's review of NousResearch/hermes-agent#174458, and what we found while fixing it.
+
+### Only you can say yes
+
+- **Every real run and every undo from chat opens Hermes's own approval prompt**, with each old name, new name and folder. Before, an agent could record an approval itself and then run it.
+- The prompt is read from the plan that will run, not from the approvals file, so it cannot say one thing while the run does another.
+- One yes covers one run. If the files behind it change while the prompt is open, the run is refused. "Always allow" does not carry over to a later run.
+- No file is ever hidden behind "and 12 more". A run of more than 25 files goes in smaller batches, or on the Organizer page.
+- A file renamed since the scan is refused, and an undo leaves alone a file you renamed after the run.
+- If you turn Hermes's approvals off completely (`/yolo`, or `approvals.mode: off`), Hermes does not ask for any tool, this one included.
+
+### Safer by default
+
+- The tools write only inside the plugin's data folder. Paths outside it, `..`, and links that lead out are refused.
+- Google Drive works only through Hermes's sign-in. The `hatch_gws_cli` route is gone.
+- A vision key is only ever sent to its own provider. Redirects are refused.
+- Nothing is loaded from outside the package. The `/opt/muse` helper is gone.
+- **Vision is off until you turn it on** in the plugin's settings. A key you set up for something else no longer starts it.
+- Settings are read for the profile that is running. Inside Hermes the plugin reads none from environment variables.
+- Working copies from a Drive scan are removed once they are read.
+
+### Text reading
+
+- `rapidocr` 3.10.1 replaces `rapidocr-onnxruntime`, which does not support Python 3.13 or later. The models come with the package and are checked against fixed SHA-256 values before they load.
+- It keeps the spaces between words in fonts where the old one dropped them.
+
+### If you are updating
+
+- Using Cloudflare or Gemini? Set `vision_provider` in the plugin's settings. It is `off` now.
+- `ORGANIZER_DATA_DIR` and `ORGANIZER_DRIVE_CHANNEL` do nothing inside Hermes any more.
+
 ## 0.3.1
 
 - **The Organizer is a page in the left menu**, not a pane docked beside your chats. The pane could not be closed. The page opens when you click it, and a right-click opens it beside a chat.

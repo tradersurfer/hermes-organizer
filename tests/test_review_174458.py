@@ -51,7 +51,7 @@ def test_a_real_run_asks_with_every_name_and_folder(tools, downloads):  # noqa: 
     ask = tools.approval_request(
         "organizer_execute", {**paths, "execute": True})
     assert ask["action"] == "approve"
-    assert "2 file(s)" in ask["message"]
+    assert "2 files" in ask["message"]
     assert str(downloads) in ask["message"]
     for entry in doc["proposals"]:
         if entry["file_id"] in ids[:2]:
@@ -80,7 +80,7 @@ def test_an_undo_asks_too(tools, downloads):  # noqa: F811
     ask = tools.approval_request(
         "organizer_rollback", {"log_path": out["log_path"], "execute": True})
     assert ask["action"] == "approve"
-    assert f"undo {len(ids)} change(s)" in ask["message"]
+    assert f"undo the changes to {len(ids)} files" in ask["message"]
     assert "back to" in ask["message"]
     assert "IMG_0042_receipt.png" in ask["message"]
 

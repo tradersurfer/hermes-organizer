@@ -84,12 +84,14 @@ Each key goes only to its own provider: a redirect is refused before anything fo
 - **Approval is per file.** There is no approve-all, on any surface.
 - **Approval is for one exact proposal.** A new scan makes new proposals, and an old approval no longer matches.
 - **Execute and undo preview by default.** They write only with `execute: true`, and only a real `true` counts. On the page that is a preview, then a second click.
-- **You confirm every real run and every undo yourself.** In chat, Hermes's approval prompt shows each old name, new name and folder before anything moves. The agent cannot answer it, and an "always" answer covers only that exact set of files. On the page, your own click is the yes.
+- **You confirm every real run and every undo yourself.** In chat, Hermes's approval prompt shows each old name, new name and folder before anything moves. The agent cannot answer it. One yes covers one run, "always" included, and only if the files behind it have not changed since the prompt opened. A run of more than 25 files is split or done on the page, so no name is ever hidden. On the page, your own click is the yes.
 - **One run at a time.** A second one is refused, not queued.
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
 
 An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md section 6 explains the limits.
+
+**If you turn Hermes's approvals off** (`/yolo`, or `approvals.mode: off`), Hermes asks about nothing, this plugin included. Smart approvals still ask.
 
 ## What it touches
 
