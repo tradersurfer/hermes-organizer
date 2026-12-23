@@ -179,7 +179,7 @@ def test_every_surface_names_the_same_version():
         version = yaml.safe_load(fh)["version"]
     for path, line in {
         "hermes-plugin/README.md": f"- **Version:** {version} ",
-        "hermes-plugin/desktop/plugin.js": f"dashboard pane (v{version})",
+        "hermes-plugin/desktop/plugin.js": f"live page (v{version})",
         "run_mcp.py": f'"version": "{version}"',
     }.items():
         with open(os.path.join(REPO_ROOT, path), encoding="utf-8") as fh:

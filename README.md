@@ -4,9 +4,9 @@
 
 Finds the unnamed images piling up in your Downloads folder or Google Drive (`IMG_0042.jpg`, `attachment (9).jpg`, `Screenshot_2026-…`), works out what each one is, and proposes a clean name and folder. You approve the ones you want. It renames and moves exactly those, checks the result, and can put everything back.
 
-It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with a live Desktop pane, as an MCP server, or from the command line.
+It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with a live Desktop page, as an MCP server, or from the command line.
 
-![The Organizer pane in Hermes Desktop, previewing three changes on a demo Drive](docs/images/pane-preview.png)
+![The Organizer page in Hermes Desktop, previewing three changes](docs/images/pane-preview.png)
 
 ## What it will never do
 
@@ -35,9 +35,11 @@ hermes plugins enable hermes-organizer
 hermes gateway restart
 ```
 
-Then turn on the pane: Hermes Desktop → **Capabilities → Plugins → Hermes Organizer** (Hermes Market → Plugins in the redesigned interface).
+Then turn on the page: Hermes Desktop → **Capabilities → Plugins → Hermes Organizer** (Hermes Market → Plugins in the redesigned interface). **Organizer** appears in the left menu. It opens when you click it; right-click it to open it beside a chat.
 
-> **Two switches, both off by default.** `plugins enable` turns on the tools and the pane's backend. The Desktop toggle turns on the pane. With only one on, the pane is missing or says its backend is off.
+You can also just ask, typed or by voice: "clean up my downloads". There are no commands to learn.
+
+> **Two switches, both off by default.** `plugins enable` turns on the tools and the page's backend. The Desktop toggle turns on the page. With only one on, the page is missing or says its backend is off.
 
 **OCR only is a complete setup.** With no keys at all, everything works on the text it can read. Vision keys, Google sign-in and trying it without a Google account are covered in the [plugin README](hermes-plugin/README.md).
 
@@ -75,7 +77,7 @@ cp proposals.json approvals.json
 
 For a folder on your computer the log is `execution-log-local-<id>.jsonl`; the run prints its name.
 
-Every proposal in a proposals file must be approved for it to run. To run part of a scan by hand, remove the entries you do not want from both files; the pane and the tools do this for you.
+Every proposal in a proposals file must be approved for it to run. To run part of a scan by hand, remove the entries you do not want from both files; the page and the tools do this for you.
 
 ## What it recognizes
 
@@ -97,7 +99,7 @@ Every proposal in a proposals file must be approved for it to run. To run part o
 
 ```
 hermes_organizer/        the core: scan, classify, name, approve, execute, undo
-hermes-plugin/           the Hermes plugin: tools, skills, Desktop pane, demo
+hermes-plugin/           the Hermes plugin: tools, skills, Desktop page, demo
   hermes_organizer/      generated copy of the core, so an install is complete
 run_scan.py              command line: scan and propose (never changes a file)
 run_execute.py           command line: preview, execute, verify, undo

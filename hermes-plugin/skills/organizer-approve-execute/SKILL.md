@@ -4,9 +4,10 @@ description: Record the user's approval for exact files, preview the plan, then 
 ---
 # Organizer Approve & Execute
 
-Use `organizer_approve` then `organizer_execute`. The gates are the point; never work around them. The user can do all of this in the Organizer pane instead.
+Use `organizer_approve` then `organizer_execute`. The gates are the point; never work around them. The user can do all of this in the Organizer page instead.
 
 - Show the user the exact plan first: every file's old name -> proposed name, and the destination folder. Quote the approval back with its exact items, scope, and destination.
+- A spoken yes counts like a typed one, but only to an exact list. In a voice chat, say the old and new name of each file for up to five files; for more, ask the user to tick them on the Organizer page. If you are not sure what they said, ask again.
 - Call `organizer_approve` ONLY after the user approved those exact items in this conversation. It records the approval; it never invents one. Never edit, copy, or backfill an approvals file to satisfy a gate.
 - If the user approved only some files, pass `batch_proposals_path` too, and give the returned `proposals_path` to `organizer_execute`. A run needs every proposal in its file approved.
 - A re-scan changes the proposals, the hashes change, and the old approval is refused as stale. Approval binds to ONE scan's proposals: never re-scan between approval and execution.

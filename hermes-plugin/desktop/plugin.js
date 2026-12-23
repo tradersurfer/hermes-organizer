@@ -1,10 +1,10 @@
-// Hermes Organizer — live dashboard pane (v0.3.0).
+// Hermes Organizer — live page (v0.3.1).
 //
 // A single ESM file, loaded uncompiled. It imports only the three
 // specifiers the loader resolves and builds UI with jsx()/jsxs() calls
 // (JSX syntax would not parse).
 //
-// The pane is a VIEW over the files the agent tools write. It never
+// The page is a VIEW over the files the agent tools write. It never
 // touches a file itself: approve, rename and undo all go through the backend
 // (dashboard/plugin_api.py) and the same gates the command line uses.
 // Nothing is renamed until the user has approved exact files, seen the
@@ -17,11 +17,12 @@
 //
 // Live updates: a socket that reports every file change, with a poll as
 // the fallback (the socket is a no-op on OAuth remotes).
-import { Badge, Button, Checkbox, EmptyState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, host } from '@hermes/plugin-sdk'
+import { Badge, Button, Checkbox, EmptyState, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, host } from '@hermes/plugin-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const PLUGIN_ID = 'hermes-organizer'
+const ROUTE = '/organizer'
 const POLL_MS = 5000
 const NEWEST = 'newest'
 
@@ -297,9 +298,9 @@ function UndoCard(props) {
   })
 }
 
-// ---------------------------------------------------------------- pane
+// ---------------------------------------------------------------- page
 
-function OrganizerPane(props) {
+function OrganizerPage(props) {
   const ctx = props.ctx
   const [backend, setBackend] = useState('loading') // loading | ok | error
   const [backendError, setBackendError] = useState('')
@@ -337,11 +338,13 @@ function OrganizerPane(props) {
 
   useEffect(() => {
     mounted.current = true
+    pagesOpen += 1
     load()
     const stopSocket = ctx.socket('/events', () => { load() })
     const stopPoll = ctx.setInterval(() => { load() }, POLL_MS)
     return () => {
       mounted.current = false
+      pagesOpen -= 1
       if (typeof stopSocket === 'function') stopSocket()
       if (typeof stopPoll === 'function') stopPoll()
     }
@@ -460,13 +463,14 @@ function OrganizerPane(props) {
 
   // ------------------------------------------------------------ render
 
-  const column = { display: 'flex', flexDirection: 'column', gap: 10 }
+  // A page can be wide; the list reads best in one column.
+  const column = { display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720, margin: '0 auto', width: '100%', boxSizing: 'border-box' }
   // The header and live progress stay put while the file list scrolls.
   const shell = (children, header) => jsxs('div', {
     style: { height: '100%', display: 'flex', flexDirection: 'column', color: 'var(--ui-text-primary)' },
     children: [
-      header ? jsx('div', { style: { ...column, padding: '12px 12px 10px', borderBottom: LINE }, children: header }) : null,
-      jsx('div', { style: { ...column, flex: 1, minHeight: 0, overflowY: 'auto', padding: 12 }, children }),
+      header ? jsx('div', { style: { borderBottom: LINE }, children: jsx('div', { style: { ...column, padding: '12px 16px 10px' }, children: header }) }) : null,
+      jsx('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' }, children: jsx('div', { style: { ...column, padding: '12px 16px' }, children }) }),
     ],
   })
 
@@ -477,7 +481,7 @@ function OrganizerPane(props) {
       role: 'alert',
       children: [
         jsx(Text, { strong: true, children: 'The Organizer’s backend is off' }),
-        jsx(Text, { children: 'This pane and its backend are switched on separately. Turn on Hermes Organizer for this agent in Capabilities → Plugins, or add hermes-organizer to plugins.enabled in config.yaml, then restart the gateway.' }),
+        jsx(Text, { children: 'This page and its backend are switched on separately. Turn on Hermes Organizer for this agent in Capabilities → Plugins, or add hermes-organizer to plugins.enabled in config.yaml, then restart the gateway.' }),
         jsx(Text, { dim: true, size: 11, children: backendError }),
         jsx(Buttons, { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: load, children: 'Try again' }) }),
       ],
@@ -646,6 +650,27 @@ function OrganizerPane(props) {
   ], header)
 }
 
+// How many Organizer pages are on screen (one, or two in a split).
+let pagesOpen = 0
+
+// A scan asked for in chat, or out loud, ends out of sight. Say so once,
+// with a button to the page. Quiet while the page is open.
+function announceScans(ctx) {
+  let known
+  ctx.socket('/events', (message) => {
+    const latest = message && message.state && message.state.latest && message.state.latest.proposals
+    const file = latest ? latest.file : null
+    const isNew = known !== undefined && file && file !== known
+    known = file
+    if (!isNew || pagesOpen || !latest.summary || !latest.summary.actionable) return
+    host.notify({
+      kind: 'info',
+      message: 'Organizer: ' + plural(latest.summary.actionable, 'new name') + ' waiting for your OK.',
+      action: { label: 'Open', onClick: () => host.navigate(ROUTE) },
+    })
+  })
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'Hermes Organizer',
@@ -653,16 +678,15 @@ export default {
   // Plugins but stays off until the user turns it on.
   defaultEnabled: false,
   register(ctx) {
+    // A page in the left menu: it opens when clicked and takes no room
+    // otherwise. Right-clicking the menu row opens it beside a chat.
+    ctx.register({ id: 'page', area: ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(OrganizerPage, { ctx }) })
+    ctx.register({ id: 'nav', area: SIDEBAR_NAV_AREA, order: 87, data: { path: ROUTE, label: 'Organizer', codicon: 'folder-opened' } })
     ctx.register({
-      id: 'pane',
-      area: 'panes',
-      title: 'Organizer',
-      data: {
-        placement: 'left',
-        dock: { pane: 'sessions', pos: 'left' },
-        width: '340px',
-      },
-      render: () => jsx(OrganizerPane, { ctx }),
+      id: 'open',
+      area: PALETTE_AREA,
+      data: { id: 'hermes-organizer.open', label: 'Open Organizer', keywords: ['files', 'rename', 'downloads', 'clean', 'undo'], run: () => host.navigate(ROUTE) },
     })
+    announceScans(ctx)
   },
 }

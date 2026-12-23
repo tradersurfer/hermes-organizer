@@ -113,7 +113,7 @@ def _ok(payload: dict) -> str:
     if workspace is not None and workspace.demo_on():
         payload["demo_drive"] = (
             "The demo is on: these are made-up files, not the user's Drive. "
-            "Tell them so. They can leave it in the Organizer pane.")
+            "Tell them so. They can leave it in the Organizer page.")
     return json.dumps(payload)
 
 
@@ -163,7 +163,7 @@ def _flag(args: dict, key: str) -> bool:
 
 
 def _where(store: dict | None) -> dict:
-    """Where a run works, in the terms the pane and the agent use."""
+    """Where a run works, in the terms the page and the agent use."""
     if store:
         return {"place": "computer", "folder": store["root"]}
     return {"place": "drive"}
@@ -254,10 +254,14 @@ def organizer_scan(args, **kwargs) -> str:
             return _err("Pass 'folder' (local path) or 'drive_folder_id', "
                         "one of the two.")
         if folder:
-            folder = os.path.abspath(os.path.expanduser(folder))
+            said, folder = folder, workspace.named_folder(folder)
             local_drive.refuse_in_demo()
             if not os.path.isdir(folder):
-                return _err(f"Folder not found: {folder}")
+                return _err(
+                    f"There is no folder {said!r}. Name Downloads, Desktop, "
+                    "Documents or Pictures, or give a full path. If the user "
+                    "spoke, it may be misheard ('dry' for 'Drive'): ask "
+                    "which folder they mean.")
         vision_mode = parsed.get("vision", "auto")
         if vision_mode not in ("off", "auto", "always"):
             return _err("vision must be 'off', 'auto', or 'always'.")
@@ -266,7 +270,7 @@ def organizer_scan(args, **kwargs) -> str:
         report_path = _path(parsed, "report_path")
         proposals_path = _path(parsed, "proposals_path")
         if not report_path and not proposals_path and workspace.is_managed():
-            # Nowhere named: write where the dashboard pane looks.
+            # Nowhere named: write where the dashboard page looks.
             name = workspace.stamp()
             report_path = os.path.join(workspace.data_dir(),
                                        f"scan-{name}.json")
@@ -326,7 +330,7 @@ def organizer_scan(args, **kwargs) -> str:
                         "were written.", skipped=skipped[:20])
         if only_new and not results:
             # Nothing new: writing an empty proposals file would replace
-            # the pending one in the pane.
+            # the pending one in the page.
             report_path = proposals_path = None
         if report_path:
             workspace.write_json(report_path, {

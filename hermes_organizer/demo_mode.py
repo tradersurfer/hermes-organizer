@@ -1,4 +1,4 @@
-"""Set up the practice Drive behind the pane's "Try the demo" button.
+"""Set up the practice Drive behind the page's "Try the demo" button.
 
 Makes a new folder inside the data folder with 10 made-up images and a
 pretend Drive holding them. No network, no Google account, no real files.

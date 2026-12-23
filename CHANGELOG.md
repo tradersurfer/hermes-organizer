@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- **The Organizer is a page in the left menu**, not a pane docked beside your chats. The pane could not be closed. The page opens when you click it, and a right-click opens it beside a chat.
+- **Plain words are enough, typed or spoken.** "Clean up my downloads" works; Downloads, Desktop, Documents and Pictures can be named without a path. In a voice chat the agent keeps it short and points to the page for the full list.
+- A scan you asked for in chat ends with a note and a button to the page.
+- A folder that does not exist, often a misheard one, gets a useful answer.
+- Fixed: no text was read from palette PNGs, a common format for screenshots and web images. See-through images and sideways photos are handled too.
+- Fixed: a file saved in the evening could get the next day's date.
+
 ## 0.3.0
 
 ### New

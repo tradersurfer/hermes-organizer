@@ -2,8 +2,8 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.3.0 (what changed: the repository's CHANGELOG).
-- **A live pane in Hermes Desktop**, docked by your sessions: what needs your OK, what is approved, what is done, and progress while it runs.
+- **Version:** 0.3.1 (what changed: the repository's CHANGELOG).
+- **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
 
@@ -15,13 +15,19 @@ hermes plugins enable hermes-organizer
 hermes gateway restart
 ```
 
-Then in Hermes Desktop: **Capabilities → Plugins → Hermes Organizer → on** (Hermes Market → Plugins in the redesigned interface).
+Then in Hermes Desktop: **Capabilities → Plugins → Hermes Organizer → on** (Hermes Market → Plugins in the redesigned interface). **Organizer** appears in the left menu. It opens when you click it and takes no room otherwise. Right-click it to open it beside a chat, and close it there like any tab.
 
-**There are two switches, and both start off.** `plugins enable` adds the plugin to `plugins.enabled` in `config.yaml`, which loads its Python: the tools and the pane's backend. The Desktop toggle shows the pane. If the pane says its backend is off, the first switch is the one that is missing. The restart matters too: Hermes loads the OCR package only when it starts.
+**There are two switches, and both start off.** `plugins enable` adds the plugin to `plugins.enabled` in `config.yaml`, which loads its Python: the tools and the page's backend. The Desktop toggle shows the page. If the page says its backend is off, the first switch is the one that is missing. The restart matters too: Hermes loads the OCR package only when it starts.
+
+## Just ask
+
+Type it or say it in voice chat: "Clean up my downloads", "Organize the screenshots on my desktop", "Put those files back". There are no commands to learn. When a scan you asked for in chat is done, Hermes shows a note with a button to the Organizer page.
+
+**If Hermes says it has no scan tool,** the plugin is on but its tools are not in that chat's tool list. Run `hermes tools`, switch on `hermes-organizer`, and start a new chat.
 
 ## Organize a folder on your computer
 
-No Google account and no keys. Open the Organizer pane and click **Scan my Downloads folder**. It reads the 50 newest images and PDFs on the computer Hermes runs on and suggests names. Tick the ones you want, look at the preview, confirm. For any other folder, ask Hermes: "Scan C:\Users\me\Pictures\Phone and propose names."
+No Google account and no keys. Open the Organizer page and click **Scan my Downloads folder**. It reads the 50 newest images and PDFs on the computer Hermes runs on and suggests names. Tick the ones you want, look at the preview, confirm. For any other folder, ask Hermes: "Scan C:\Users\me\Pictures\Phone and propose names."
 
 - Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
 - A name that is taken is never overwritten.
@@ -31,7 +37,7 @@ No Google account and no keys. Open the Organizer pane and click **Scan my Downl
 
 ## Try it without touching your files
 
-Open the Organizer pane and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo. A "Demo Drive" badge shows while it is on.
+Open the Organizer page and click **Try the demo**. It makes 10 images with invented text in a pretend Drive on your own computer and reads them, so you can approve, move, check and undo. A "Demo Drive" badge shows while it is on.
 
 Click **Leave the demo** to go back. Your own scans, approvals and logs stay in their own folder the whole time, and a demo approval cannot run on your real files. Each start makes a fresh demo; old ones stay in the data folder until you remove them.
 
@@ -67,7 +73,7 @@ If the daily allowance runs out during a scan, the scan finishes on OCR alone an
 
 - **Approval is per file.** There is no approve-all, on any surface.
 - **Approval is for one exact proposal.** A new scan makes new proposals, and an old approval no longer matches.
-- **Execute and undo preview by default.** They write only with `execute: true`, and only a real `true` counts. In the pane that is a preview, then a second click.
+- **Execute and undo preview by default.** They write only with `execute: true`, and only a real `true` counts. On the page that is a preview, then a second click.
 - **One run at a time.** A second one is refused, not queued.
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
@@ -97,4 +103,4 @@ Two environment variables: `ORGANIZER_DATA_DIR` moves the data folder. `ORGANIZE
 
 - A scan covers the files directly in a folder, not the folders inside it.
 - Drive scans cover images, not PDFs.
-- Against a remote Hermes, the live socket may be unavailable; the pane then refreshes every 5 seconds.
+- Against a remote Hermes, the live socket may be unavailable; the page then refreshes every 5 seconds.

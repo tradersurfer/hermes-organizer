@@ -464,3 +464,66 @@ def test_a_limit_takes_the_newest_files(tools, downloads):
     assert {r["metadata"]["original_name"] for r in out["results"]} == {
         "IMG_0099_contract.png", "IMG_0042_receipt.png"}
     assert out["not_scanned"] == 1
+
+
+# --- said out loud, not typed
+
+
+@pytest.mark.parametrize("said", [
+    "Downloads", "downloads", "my downloads", "My Downloads folder",
+    "the downloads folder"])
+def test_a_folder_can_be_named_the_way_people_say_it(
+        tools, downloads, monkeypatch, said):
+    monkeypatch.setenv("HOME", str(downloads.parent))
+    monkeypatch.setenv("USERPROFILE", str(downloads.parent))
+    out = json.loads(tools.organizer_scan({"folder": said, "vision": "off"}))
+    assert out["status"] == "success", out
+    assert out["files_scanned"] == 3
+    assert str(downloads) in out["source"]
+
+
+def test_a_misheard_folder_says_what_would_work(tools, downloads, monkeypatch):
+    monkeypatch.setenv("HOME", str(downloads.parent))
+    monkeypatch.setenv("USERPROFILE", str(downloads.parent))
+    out = json.loads(tools.organizer_scan({"folder": "dry", "vision": "off"}))
+    assert out["status"] == "error" and "Downloads" in out["error"]
+
+
+def test_a_real_path_still_means_that_path(tools, downloads, monkeypatch):
+    monkeypatch.setenv("HOME", "/nowhere")
+    out = json.loads(tools.organizer_scan(
+        {"folder": str(downloads), "vision": "off"}))
+    assert out["files_scanned"] == 3
+
+
+def test_the_tools_can_be_found_by_plain_words(tools):
+    """Hermes picks a tool by its description, so it has to hold the words
+    people say. Nobody should need a command."""
+    from hermes_plugin import schemas
+    text = schemas.ORGANIZER_SCAN["description"].lower()
+    for words in ("clean up", "organize", "rename", "downloads",
+                  "screenshots", "drive"):
+        assert words in text
+    assert "undo" in schemas.ORGANIZER_ROLLBACK["description"].lower()
+
+
+def test_a_file_saved_in_the_evening_keeps_that_days_date(
+        tools, downloads, monkeypatch):
+    """8 PM in New York is already tomorrow in UTC."""
+    import time
+    if not hasattr(time, "tzset"):
+        pytest.skip("the time zone cannot be changed here")
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        photo = downloads / "IMG_0103_product.png"
+        shutil.copy2(os.path.join(MOCK_DIR, photo.name), photo)
+        evening = 1_797_987_600  # 2026-12-22, 8:00 PM in New York
+        os.utime(photo, (evening, evening))
+        _path, doc = _scan(tools, downloads)
+        entry = next(e for e in doc["proposals"]
+                     if e["original_name"] == photo.name)
+        assert entry["proposed_filename"].startswith("2026-12-22_")
+    finally:
+        monkeypatch.undo()
+        time.tzset()

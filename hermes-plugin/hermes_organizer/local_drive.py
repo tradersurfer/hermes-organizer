@@ -397,7 +397,7 @@ def refuse_in_demo() -> None:
     if drive_channel.channel_name() == "demo":
         raise ExecutionError(
             "The demo is on, and it never touches real files. Leave the "
-            "demo in the Organizer pane first.")
+            "demo in the Organizer page first.")
 
 
 def writer_for(store: dict | None) -> DriveWriter:

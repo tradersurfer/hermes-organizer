@@ -91,7 +91,7 @@ def test_scan_tool_fails_loudly_when_nothing_could_be_read(tmp_path):
 def test_scan_tool_missing_folder_is_an_error(tmp_path):
     out = _call(_load_plugin().tools, "organizer_scan",
                 {"folder": str(tmp_path / "nope"), "vision": "off"})
-    assert out["status"] == "error" and "not found" in out["error"]
+    assert out["status"] == "error" and "There is no folder" in out["error"]
 
 
 def test_scan_tool_sends_the_agent_an_excerpt_only(tmp_path, monkeypatch):

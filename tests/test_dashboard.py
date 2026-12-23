@@ -386,15 +386,16 @@ def test_pane_has_no_hardcoded_colors():
     assert "var(--ui-" in src or "--ui-text-tertiary" in src
 
 
-def test_pane_registers_docked_pane_by_sessions():
+def test_the_organizer_is_a_menu_page_not_a_docked_pane():
+    """A docked pane sat next to the chats with no way to close it."""
     src = _pane_source()
     assert "const PLUGIN_ID = 'hermes-organizer'" in src
     assert "id: PLUGIN_ID" in src  # export id resolves to hermes-organizer
     assert "defaultEnabled: false" in src  # desktop half ships opt-in
-    assert "area: 'panes'" in src
-    assert "placement: 'left'" in src
-    assert "dock: { pane: 'sessions', pos: 'left' }" in src
-    assert "width: '340px'" in src
+    assert "area: 'panes'" not in src and "dock:" not in src
+    assert "area: ROUTES_AREA" in src
+    assert "area: SIDEBAR_NAV_AREA" in src
+    assert "area: PALETTE_AREA" in src
 
 
 def test_pane_uses_sdk_rest_socket_and_polling_fallback():

@@ -1,6 +1,6 @@
-"""The folder the tools write to and the dashboard pane reads from.
+"""The folder the tools write to and the dashboard page reads from.
 
-Both sides must agree on it, or the pane stays empty while the tools
+Both sides must agree on it, or the page stays empty while the tools
 work. In order:
 
 1. ``ORGANIZER_DATA_DIR``, when set.
@@ -8,7 +8,7 @@ work. In order:
    per-plugin folder that survives plugin updates.
 3. Otherwise the current directory (the standalone CLI).
 
-While the pane's demo is on, both use a practice folder inside it.
+While the page's demo is on, both use a practice folder inside it.
 """
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def _demo_folder() -> str | None:
 
 
 def demo_on() -> bool:
-    """True while the pane's demo is on. The data folder and the Drive
+    """True while the page's demo is on. The data folder and the Drive
     channel both follow this one answer, so practice files and real ones
     are never mixed."""
     return _demo_folder() is not None
@@ -91,13 +91,29 @@ def resolve(path: str) -> str:
     """Put a bare file name in the data folder; leave real paths alone.
 
     An agent that passes ``proposals.json`` means "the usual place". Left
-    to the process's working directory, the pane would never see it.
+    to the process's working directory, the page would never see it.
     """
     if not path or not is_managed():
         return path
     if os.path.isabs(path) or os.path.dirname(path):
         return path
     return os.path.join(data_dir(), path)
+
+
+_HOME_FOLDERS = ("Downloads", "Desktop", "Documents", "Pictures")
+
+
+def named_folder(said: str) -> str:
+    """The full path for a folder named the way people say it.
+
+    "my downloads" and "the Downloads folder" mean the one in the user's
+    home. Anything else is taken as a path.
+    """
+    words = re.sub(r"\b(my|the|folder)\b", " ", said.lower()).split()
+    for name in _HOME_FOLDERS:
+        if words == [name.lower()] and not os.path.dirname(said):
+            return os.path.join(os.path.expanduser("~"), name)
+    return os.path.abspath(os.path.expanduser(said))
 
 
 def stamp() -> str:
@@ -124,11 +140,11 @@ def write_json(path: str, doc: dict) -> None:
 
 
 class Activity:
-    """Live progress of one scan or execution, for the pane.
+    """Live progress of one scan or execution, for the page.
 
     Reporting must never break the work it reports on, so write errors
     are swallowed here and only here. Without a data folder there is no
-    pane to report to, and nothing is written.
+    page to report to, and nothing is written.
     """
 
     def __init__(self, kind: str) -> None:

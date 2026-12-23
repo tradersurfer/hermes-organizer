@@ -1,4 +1,4 @@
-"""A pretend Google Drive, for demos and for trying the pane safely.
+"""A pretend Google Drive, for demos and for trying the page safely.
 
 Answers the same four verbs as the real channel. State lives in memory,
 or in one JSON file (``demo-drive.json`` in the data folder) when the

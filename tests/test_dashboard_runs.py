@@ -203,18 +203,18 @@ def test_batch_paths_cannot_overwrite_the_scan(seeded, tmp_path):
     assert (tmp_path / name).read_bytes() == before
 
 
-def test_the_agent_cannot_sign_as_the_pane(seeded, tmp_path):
+def test_the_agent_cannot_sign_as_the_page(seeded, tmp_path):
     api_mod, _fake, name, ids = seeded
     tools = api_mod._load_tools()[0]
     tools.organizer_approve({
         "proposals_path": str(tmp_path / name),
         "approvals_path": str(tmp_path / "x-approvals.json"),
-        "approved_file_ids": ids[:1], "recorded_by": "Organizer pane"})
+        "approved_file_ids": ids[:1], "recorded_by": "Organizer page"})
     doc = json.loads((tmp_path / "x-approvals.json").read_text())
     assert "in chat" in doc["approval_source"]["recorded_by"]
     batch = _approve(api_mod, name, ids[:1])
     doc = json.loads((tmp_path / batch["approvals_file"]).read_text())
-    assert "Organizer pane" in doc["approval_source"]["recorded_by"]
+    assert "Organizer page" in doc["approval_source"]["recorded_by"]
 
 
 def test_socket_pushes_when_a_file_changes(api, data_dir, monkeypatch):  # noqa: F811

@@ -9,20 +9,23 @@ file IDs, and approvals all come from the user at runtime.
 ORGANIZER_SCAN = {
     "name": "organizer_scan",
     "description": (
-        "Scan a local folder (or a Google Drive folder) and propose "
+        "Use when the user wants to clean up, organize, sort or rename "
+        "messy files: screenshots, photos, receipts, scans, PDFs in "
+        "Downloads or another folder, or in Google Drive. Typed or "
+        "spoken, plain words are enough. Scans the folder and proposes "
         "renames: OCR/vision-classify each image and propose a new "
         "filename and taxonomy folder. READ-ONLY — nothing is renamed, "
         "moved, or deleted. Use 'folder' for a local path or "
         "'drive_folder_id' for Drive. Vision is a second opinion only; "
         "with no credentials the scan runs OCR-only. Leave 'report_path' "
-        "and 'proposals_path' out to save both where the Organizer pane "
+        "and 'proposals_path' out to save both where the Organizer page "
         "shows them; the result says where. If the result has a "
         "'warning', tell the user."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "folder": {"type": "string", "description": "Local folder path to scan."},
+            "folder": {"type": "string", "description": "A folder on this computer: 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
             "drive_folder_id": {"type": "string", "description": "Drive folder ID to scan (read-only list + download working copies)."},
             "download_dir": {"type": "string", "description": "Where Drive working copies go (Drive scans only). Defaults to a temp dir."},
             "limit": {"type": "integer", "description": "Max files. Drive: default 10. A folder on this computer: all, or the newest this many."},
@@ -126,7 +129,8 @@ ORGANIZER_VERIFY = {
 ORGANIZER_ROLLBACK = {
     "name": "organizer_rollback",
     "description": (
-        "Restore original names and parents from an execution log. "
+        "Undo: put files back where they were and under their old names, "
+        "from an execution log. "
         "Dry-run by default (shows what would be restored, zero "
         "writes). Pass execute: true to perform the restores. Never "
         "deletes anything; a missing file is reported and "

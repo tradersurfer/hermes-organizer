@@ -138,6 +138,32 @@ class OcrResult:
     char_count: int
 
 
+def _readable(path: str):
+    """What to hand the OCR engine: the file itself, or a plain color copy.
+
+    The engine reads raw pixel numbers. In a palette image those are color
+    slots, not colors, and see-through parts come out black, so the text
+    disappears. Photos can also be stored sideways with a note to turn them.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(path) as image:
+            if image.mode in ("RGB", "L") and image.getexif().get(274, 1) == 1:
+                return path
+            image = ImageOps.exif_transpose(image)
+            if getattr(image, "has_transparency_data",
+                       image.mode in ("RGBA", "LA", "PA")):
+                image = image.convert("RGBA")
+                paper = Image.new("RGBA", image.size, "white")
+                image = Image.alpha_composite(paper, image)
+            out = io.BytesIO()
+            image.convert("RGB").save(out, "PNG", compress_level=1)
+            return out.getvalue()
+    except (OSError, ValueError):
+        return path  # the engine reports what is wrong with the file
+
+
 class LocalOcr:
     """RapidOCR wrapper. Engine is loaded lazily on first use."""
 
@@ -153,7 +179,7 @@ class LocalOcr:
 
     def extract(self, path: str) -> OcrResult:
         engine = self._load()
-        result, _ = engine(path)
+        result, _ = engine(_readable(path))
         if not result:
             return OcrResult(text="", engine="rapidocr-local", char_count=0)
         # result: list of [box, text, score]

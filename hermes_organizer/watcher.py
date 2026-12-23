@@ -294,7 +294,7 @@ def _try_vision(f, path: str, result: OrganizerResult, ocr_text: str,
     When the provider's daily allowance runs out mid-batch, the scan
     finishes on OCR alone and stops calling the provider: retrying cannot
     help before the reset. Every file that missed its second look is
-    marked ``vision_skipped="daily-limit"`` so the summary and the pane
+    marked ``vision_skipped="daily-limit"`` so the summary and the page
     can say so. ``state`` carries that across the files of one scan.
 
     A PDF is looked at through its first page, when it can be rendered.
@@ -388,7 +388,9 @@ def _build_result(f, text: str, engine: str,
         mtime = None
         if f.modified_time:
             try:
-                mtime = datetime.fromisoformat(f.modified_time.replace("Z", "+00:00"))
+                # The day it was where the user is, not in UTC.
+                mtime = datetime.fromisoformat(
+                    f.modified_time.replace("Z", "+00:00")).astimezone()
             except ValueError:
                 mtime = None
         proposed, folder = propose_filename(f.name, classification.subcategory, cleaned, mtime)

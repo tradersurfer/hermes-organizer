@@ -3,8 +3,8 @@
 FastAPI router mounted under ``/api/plugins/hermes-organizer/`` by the
 Hermes gateway (see the Desktop Plugin SDK docs: a plugin's
 ``dashboard/manifest.json`` declares ``{"name": "<id>", "api":
-"plugin_api.py"}``, and the pane reaches it through ``ctx.rest`` /
-``ctx.socket``). The pane (``desktop/plugin.js``) is the only client.
+"plugin_api.py"}``, and the page reaches it through ``ctx.rest`` /
+``ctx.socket``). The page (``desktop/plugin.js``) is the only client.
 
 What this module does:
   - Reads the proposals / approvals / execution-log files the agent
@@ -91,7 +91,7 @@ PLUGIN_ID = "hermes-organizer"
 def get_data_dir() -> str:
     """Folder holding proposals / approvals / execution-log files.
 
-    The same rule the tools use, from the same function: the pane and
+    The same rule the tools use, from the same function: the page and
     the tools must look at one folder.
     """
     tools_mod, _err = _load_tools()
@@ -160,7 +160,7 @@ def _read_jsonl(name: str) -> list[dict]:
 
 
 def _summarize(doc: dict) -> dict:
-    """Counts the pane shows for one proposals/approvals document."""
+    """Counts the page shows for one proposals/approvals document."""
     entries = doc.get("proposals", []) if isinstance(doc, dict) else []
     actionable = [e for e in entries if e.get("proposed_filename")]
     return {
@@ -280,7 +280,7 @@ def _broadcast(event: str, payload: dict) -> None:
 
     Uses the documented gateway door (``hermes_cli.plugin_events``);
     outside the gateway the import fails and this is a silent no-op.
-    The socket + polling in the pane stay the primary feed either way.
+    The socket + polling in the page stay the primary feed either way.
     """
     try:
         from hermes_cli.plugin_events import broadcast_plugin_event
@@ -387,7 +387,7 @@ def _log_store(name: str) -> dict | None:
 
 def _latest_log_of(logs: list[str], store: dict | None) -> str | None:
     """The newest log of one place, so Check and Undo work on the files
-    the pane is showing."""
+    the page is showing."""
     return _latest([n for n in logs if _log_store(n) == store])
 
 
@@ -435,7 +435,7 @@ def _build_board(file: str | None) -> dict:
 
 @router.get("/board")
 async def get_board(file: str | None = None) -> dict:
-    """Everything the pane draws: one row per file with its status, the
+    """Everything the page draws: one row per file with its status, the
     approved batches waiting to run, and the live activity."""
     try:
         return await asyncio.to_thread(_build_board, file)
@@ -504,8 +504,8 @@ async def get_verify(log: str) -> dict:
 async def post_approve(body: dict) -> dict:
     """Record the user's approval for exact proposal entries.
 
-    The pane must only call this after the user approved the exact
-    items shown, in the pane. Unlisted entries stay unapproved.
+    The page must only call this after the user approved the exact
+    items shown, in the page. Unlisted entries stay unapproved.
 
     With ``approvals_file`` the approval is recorded against the whole
     proposals file. Without it, the approved entries become their own
@@ -517,7 +517,7 @@ async def post_approve(body: dict) -> dict:
         args = {
             "proposals_path": _safe_path(body["proposals_file"]),
             "approved_file_ids": body.get("approved_file_ids") or [],
-            "note": body.get("note", "approved in the Organizer pane"),
+            "note": body.get("note", "approved in the Organizer page"),
         }
         if body.get("approvals_file"):
             args["approvals_path"] = _safe_path(body["approvals_file"])
@@ -531,7 +531,7 @@ async def post_approve(body: dict) -> dict:
         return {"status": "error", "error": str(exc)}
     out = await asyncio.to_thread(
         _call_tool, "organizer_approve", args,
-        recorded_by="organizer_approve (user clicks in the Organizer pane)")
+        recorded_by="organizer_approve (user clicks in the Organizer page)")
     if out.get("status") == "success":
         out["proposals_file"] = os.path.basename(out["proposals_path"])
         out["approvals_file"] = os.path.basename(out["approvals_path"])
@@ -559,7 +559,7 @@ async def post_plan(body: dict) -> dict:
 async def post_execute(body: dict) -> dict:
     """Dry-run by default; executes only when ``execute`` is true.
 
-    The pane must only send ``execute: true`` after the user
+    The page must only send ``execute: true`` after the user
     confirmed the exact dry-run plan shown. Every gate in the core
     still applies (approvals + hash match + free target name).
     """
@@ -639,7 +639,7 @@ def _switch_demo(on: bool) -> dict:
 @router.post("/demo")
 async def post_demo(body: dict) -> dict:
     """Turn the demo on or off. On makes a fresh practice Drive and starts
-    reading it; the pane shows the progress like any other scan. Real
+    reading it; the page shows the progress like any other scan. Real
     files, approvals and logs stay where they are."""
     global _DEMO_SCAN
     on = body.get("on") if isinstance(body, dict) else None
@@ -653,7 +653,7 @@ async def post_demo(body: dict) -> dict:
     return out
 
 
-# A first scan from the pane reads this many files, newest first. There is
+# A first scan from the page reads this many files, newest first. There is
 # no stop button, and a full Downloads folder can take an hour to read.
 _PANE_SCAN_LIMIT = 50
 _PANE_SCAN = None
@@ -667,7 +667,7 @@ def _check_scan() -> dict:
     activity = tools_mod.workspace.read_activity() or {}
     if _RUN_LOCK.locked() or activity.get("phase") == "running":
         return dict(_BUSY)
-    folder = os.path.join(os.path.expanduser("~"), "Downloads")
+    folder = tools_mod.workspace.named_folder("Downloads")
     if not os.path.isdir(folder):
         return {"status": "error",
                 "error": "There is no Downloads folder in the usual place. "
@@ -718,11 +718,11 @@ def _data_signature() -> tuple:
 
 @router.websocket("/events")
 async def events(websocket: WebSocket) -> None:
-    """Live feed for the pane: a state snapshot on connect, on request
+    """Live feed for the page: a state snapshot on connect, on request
     (``{"refresh": true}``), and whenever a data file changes.
 
     The socket is an accelerator over polling, never a replacement —
-    it is a no-op on OAuth remotes, so the pane polls every 5 s
+    it is a no-op on OAuth remotes, so the page polls every 5 s
     either way.
     """
 

@@ -1,15 +1,16 @@
 manifest_version: 2
 api_version: 1
 name: hermes-organizer
-version: 0.3.0
+version: 0.3.1
 description: >-
   Hermes Organizer cleans up the unnamed images in your Downloads folder, any
   other folder on your computer, or Google Drive. It reads each one on your own
   machine, suggests a clear name and the right folder, and shows you every
   change first. Nothing moves until you approve that exact file. After each run
-  it checks the files to make sure, and one undo puts everything back. It never deletes a file. Comes with a live pane for Hermes
-  Desktop where you approve, watch and undo. A vision model for images without
-  text is optional and off until you add a key.
+  it checks the files to make sure, and one undo puts everything back. It never
+  deletes a file. Just ask, typed or by voice, or use the Organizer page in
+  Hermes Desktop. A vision model for images without text is optional and off
+  until you add a key.
 author: tradersurfer93
 license: MIT
 requires_hermes: ">=0.22.3"

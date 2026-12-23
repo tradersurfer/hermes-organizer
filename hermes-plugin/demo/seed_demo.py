@@ -1,12 +1,12 @@
-"""Set up a pretend Google Drive to try the live pane on.
+"""Set up a pretend Google Drive to try the live page on.
 
 Writes 10 mock images and a demo Drive holding them into the Organizer's
-data folder, then scans that Drive so the pane has something to show.
+data folder, then scans that Drive so the page has something to show.
 No network, no Google account, no real files.
 
     python demo/seed_demo.py --data-dir <folder>
 
-Then start Hermes with these two set, and open the Organizer pane:
+Then start Hermes with these two set, and open the Organizer page:
 
     ORGANIZER_DATA_DIR=<folder>
     ORGANIZER_DRIVE_CHANNEL=demo

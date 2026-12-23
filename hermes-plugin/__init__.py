@@ -72,7 +72,7 @@ def _register_blueprint(ctx) -> None:
             "many new files have a proposal, how many need my review, and "
             "any warning the scan returned. Do not call organizer_approve, "
             "organizer_execute or organizer_rollback: I approve in the "
-            "Organizer pane or in chat."
+            "Organizer page or in chat."
         ),
         slots=[
             {"name": "folder_id", "type": "text",
