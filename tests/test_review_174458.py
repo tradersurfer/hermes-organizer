@@ -148,6 +148,23 @@ def test_a_broken_settings_reader_never_turns_vision_on():
     assert settings.vision_provider() == "off"
 
 
+def test_the_page_keeps_to_the_profile_folder_when_the_core_fails(
+        api, monkeypatch, tmp_path):  # noqa: F811
+    import sys
+    import types
+
+    storage = types.ModuleType("plugins.plugin_storage")
+    storage.plugin_data_dir = lambda name: tmp_path / "profile" / name
+    package = types.ModuleType("plugins")
+    package.__path__ = []
+    monkeypatch.setitem(sys.modules, "plugins", package)
+    monkeypatch.setitem(sys.modules, "plugins.plugin_storage", storage)
+    monkeypatch.setenv("ORGANIZER_DATA_DIR", "/shared-by-every-profile")
+    monkeypatch.setattr(api, "_load_tools", lambda: (None, "broken"))
+    assert api.get_data_dir() == str(
+        tmp_path / "profile" / "hermes-organizer")
+
+
 # ------------------------------------------------------- 7. OCR checksums
 
 

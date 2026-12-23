@@ -97,7 +97,13 @@ def get_data_dir() -> str:
     tools_mod, _err = _load_tools()
     if tools_mod is not None and tools_mod.workspace is not None:
         return tools_mod.workspace.data_dir()
-    return os.environ.get("ORGANIZER_DATA_DIR") or os.getcwd()
+    # The core did not load. Inside Hermes the folder is still this
+    # profile's own, never one named by the shared environment.
+    try:
+        from plugins.plugin_storage import plugin_data_dir
+    except ImportError:
+        return os.environ.get("ORGANIZER_DATA_DIR") or os.getcwd()
+    return str(plugin_data_dir(PLUGIN_ID))
 
 
 def _safe_path(name: str) -> str:

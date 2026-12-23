@@ -14,7 +14,7 @@ There is no other route to Drive. Version 0.4.0 removed the local
 command-line channel (``hatch_gws_cli``): when that program was
 installed it was chosen over Hermes's sign-in and was started with all of
 Hermes's environment, keys included (Teknium's review of
-NousResearch/hermes-agent#174458). Nothing in this plugin starts another
+NousResearch/hermes-agent#174458). The tools and the page start no other
 program.
 
 Inside Hermes the channel is ``hermes``, or ``demo`` while the pane's demo

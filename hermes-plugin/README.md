@@ -99,7 +99,7 @@ An approval ties to one whole operation by a hash: the file, its name and folder
 - **Files:** reads the folders you ask it to scan. Renames and moves only the files you approve, inside the folder you scanned. Everything else it writes (scan reports, proposals, approvals, logs, Drive working copies, HTML reports) goes in its data folder, `<profile home>/plugin-data/hermes-organizer/`; a path outside it is refused, including `..` and links that lead out.
 - **No files outside Hermes:** inside Hermes it reads no file in your home folder. (The standalone command line, outside Hermes, can read a Cloudflare account ID from `~/.config/hermes-organizer/cloudflare_account_id`.)
 - **What is in those files:** a record of which scanned file is where now, so undo can find it. Scan reports contain the text read from your images, which can include personal details. They stay on your machine. Your agent, and so your model provider, sees a short excerpt of each.
-- **Commands:** none. It starts no other program and loads no code from outside its own folder.
+- **Commands:** none inside Hermes: the tools and the page start no other program and load no code from outside the plugin's folder. The two scripts in `demo/`, which you run by hand, start Python.
 - **Dependencies:** `pydantic`, `rapidocr` 3.10.1 and `onnxruntime`, which run on Python 3.8 to 3.14. The three OCR models inside `rapidocr` are checked against SHA-256 values fixed in the plugin before they load. Nothing binary ships in this repository.
 
 ## Settings
