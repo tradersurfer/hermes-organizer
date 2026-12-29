@@ -1,7 +1,7 @@
 manifest_version: 2
 api_version: 1
 name: hermes-organizer
-version: 0.4.0
+version: 0.4.1
 description: >-
   Hermes Organizer cleans up the unnamed images in your Downloads folder, any
   other folder on your computer, or Google Drive. It reads each one on your own
@@ -74,8 +74,9 @@ oauth:
     hosts: [www.googleapis.com]
     authorize_params: {access_type: offline, prompt: consent}
 # Settings are per profile: Hermes reads them from the active profile's
-# config on every call. The plugin reads no environment variable inside
-# Hermes.
+# config on every call. Inside Hermes no setting comes from an environment
+# variable. HERMES_HOME and Windows's own folder names are looked at only to
+# know which folders to leave alone.
 config_schema:
   vision_provider: {type: str, default: "off", label: "Vision provider", description: "off (default), cloudflare or gemini. Off means OCR only and nothing is sent anywhere. Vision is a second opinion only, for files OCR leaves in review."}
   gemini_model: {type: str, default: "gemini-3.5-flash", label: "Gemini model", description: "Used only when vision_provider is gemini."}

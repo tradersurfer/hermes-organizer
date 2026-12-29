@@ -3,9 +3,11 @@
 Hermes publishes only the hermes-plugin/ subfolder. v0.1.2 left the core
 outside it: the validator passed and every tool call failed.
 """
+import ast
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -203,6 +205,54 @@ def test_every_surface_names_the_same_version():
     }.items():
         with open(os.path.join(REPO_ROOT, path), encoding="utf-8") as fh:
             assert line in fh.read(), path
+
+
+def _environment_names(path):
+    """Every environment variable a file reads by name. A name that is not
+    written out where it is read is returned as ``<dynamic>``."""
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+
+    def is_environ(node):
+        return isinstance(node, ast.Attribute) and node.attr == "environ"
+
+    for node in ast.walk(tree):
+        key = None
+        if isinstance(node, ast.Subscript) and is_environ(node.value):
+            key = node.slice
+        elif isinstance(node, ast.Call) and node.args and isinstance(
+                node.func, ast.Attribute) and (
+                (node.func.attr == "get" and is_environ(node.func.value))
+                or node.func.attr == "getenv"):
+            key = node.args[0]
+        if key is not None:
+            yield key.value if isinstance(key, ast.Constant) else "<dynamic>"
+
+
+def test_the_readme_names_every_environment_variable():
+    """The README once said the plugin reads none inside Hermes, while the
+    folder check looked at HERMES_HOME. What it reads, it says."""
+    from hermes_organizer import settings
+
+    read, dynamic = set(), set()
+    for folder in ("hermes_organizer", "dashboard"):
+        for name in os.listdir(os.path.join(PLUGIN_DIR, folder)):
+            if name.endswith(".py"):
+                names = set(_environment_names(
+                    os.path.join(PLUGIN_DIR, folder, name)))
+                if "<dynamic>" in names:
+                    dynamic.add(name)
+                read |= names - {"<dynamic>"}
+    # The three places that read a name from a list: the settings below,
+    # the keys (checked against plugin.yaml in test_vision.py), and
+    # Windows's system folders.
+    assert dynamic == {"settings.py", "credentials.py", "local_drive.py"}
+    read |= {env_name for env_name, _default in settings.DEFAULTS.values()}
+    read |= {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"}
+    assert {"HERMES_HOME", "ORGANIZER_DATA_DIR", "CLOUDFLARE_MODEL"} <= read
+    with open(os.path.join(PLUGIN_DIR, "README.md"), encoding="utf-8") as fh:
+        named = set(re.findall(r"`([^`\s=]+)(?:=[^`]*)?`", fh.read()))
+    assert read <= named, sorted(read - named)
 
 
 def test_no_personal_details_in_the_repository():

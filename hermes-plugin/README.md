@@ -2,7 +2,7 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.4.0 (what changed: the repository's CHANGELOG).
+- **Version:** 0.4.1 (what changed: the repository's CHANGELOG).
 - **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
@@ -104,7 +104,7 @@ An approval ties to one whole operation by a hash: the file, its name and folder
 
 ## Settings
 
-Settings belong to each Hermes profile. Inside Hermes the plugin reads no environment variable.
+Settings belong to each Hermes profile. Inside Hermes none of them comes from an environment variable. The plugin looks at `HERMES_HOME`, and on Windows at the names of the system's own folders (`SystemRoot`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`), only to know which folders it must leave alone.
 
 | Setting | Default | |
 |---|---|---|
@@ -114,7 +114,7 @@ Settings belong to each Hermes profile. Inside Hermes the plugin reads no enviro
 | `approval_required` | on | shown for transparency; always on |
 | `confidence_threshold` | `0.60` | shown for transparency; locked |
 
-Outside Hermes (the command line, tests), `ORGANIZER_DATA_DIR` moves the data folder, `ORGANIZER_DRIVE_CHANNEL=demo` picks the demo Drive, and `VISION_PROVIDER` stands in for the setting.
+Outside Hermes (the command line, tests), `ORGANIZER_DATA_DIR` moves the data folder, `ORGANIZER_DRIVE_CHANNEL=demo` picks the demo Drive, and three variables stand in for the settings: `VISION_PROVIDER` (`off` unless you set it to `cloudflare` or `gemini`), `GEMINI_MODEL` and `CLOUDFLARE_MODEL`, with the same defaults as above.
 
 ## Limits
 

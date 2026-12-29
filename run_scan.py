@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from hermes_organizer import local_drive, workspace  # noqa: E402
+from hermes_organizer import local_drive, settings, workspace  # noqa: E402
 from hermes_organizer.indexer import DriveIndexer  # noqa: E402
 from hermes_organizer.ocr import VisionBridge  # noqa: E402
 from hermes_organizer.proposals import write_proposals  # noqa: E402
@@ -41,37 +41,49 @@ def main() -> int:
     ap.add_argument("--html", default=None, help="Also write a visual HTML report to this path")
     ap.add_argument("--audit-log", default="audit_log.jsonl", help="JSONL audit log path")
     ap.add_argument("--vision", default="auto", choices=["off", "auto", "always"],
-                    help="Vision second opinion: off (OCR only), auto (review / thin-text files only), always (every image). Provider from VISION_PROVIDER (cloudflare default, gemini). Default: auto.")
+                    help="Vision second opinion: off (OCR only), auto (review / thin-text files only), always (every image). Needs VISION_PROVIDER set to cloudflare or gemini; without it every scan is OCR only. Default: auto.")
     ap.add_argument("--only-new", action="store_true",
                     help="Skip files an earlier --only-new scan covered and that have not changed")
     ap.add_argument("--watch", type=int, default=None, metavar="SECONDS",
                     help="Keep scanning for new files at this interval (proposals only; never renames)")
     args = ap.parse_args()
 
-    # Vision bridge: built only when not off. Provider from
-    # VISION_PROVIDER (cloudflare default, gemini). Gemini credentials
-    # come from GEMINI_API_KEY or, when unset, the stored custom.gemini
-    # connector credential; Cloudflare credentials come from
-    # CLOUDFLARE_API_TOKEN (or the stored custom.cloudflare connector)
-    # + CLOUDFLARE_ACCOUNT_ID (or ~/.config/hermes-organizer/
-    # cloudflare_account_id). None of them are ever printed.
-    vision = VisionBridge() if args.vision != "off" else None
-    if args.vision == "off":
-        print("Vision: off (OCR only — nothing is sent anywhere)")
-    elif vision is not None and vision.available():
-        print(f"Vision: {args.vision} ({vision.provider}, model {vision.model})")
-    else:
-        if vision is not None and vision.provider == "cloudflare":
-            hint = ("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID "
-                    "to enable")
-        else:
-            hint = "set GEMINI_API_KEY to enable"
-        print(f"Vision: {args.vision} (no {vision.provider} credentials "
-              f"found — OCR only; {hint})")
-
+    vision = _vision(args)
     if args.watch:
         return _watch(args, vision)
     return _scan_once(args, vision)
+
+
+def _vision(args) -> VisionBridge | None:
+    """The vision bridge, or None for a scan that uses OCR alone.
+
+    Two switches have to agree: ``--vision`` is not ``off``, and
+    VISION_PROVIDER names a provider. It names none by default, so a plain
+    scan sends nothing anywhere. A setting that cannot be used never stops
+    a scan. Prints one line saying which it is, and never a key.
+    """
+    if args.vision == "off":
+        print("Vision: off (OCR only — nothing is sent anywhere)")
+        return None
+    if settings.vision_provider() == "off":
+        args.vision = "off"
+        print("Vision: off (OCR only — nothing is sent anywhere). To turn it "
+              "on, set VISION_PROVIDER to cloudflare or gemini.")
+        return None
+    try:
+        vision = VisionBridge()
+    except ValueError as exc:
+        args.vision = "off"
+        print(f"Vision: off (OCR only — {exc})")
+        return None
+    if vision.available():
+        print(f"Vision: {args.vision} ({vision.provider}, model {vision.model})")
+    else:
+        names = ("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID"
+                 if vision.provider == "cloudflare" else "GEMINI_API_KEY")
+        print(f"Vision: {args.vision} (no {vision.provider} credentials "
+              f"found — OCR only; set {names} to enable)")
+    return vision
 
 
 def _watch(args, vision) -> int:

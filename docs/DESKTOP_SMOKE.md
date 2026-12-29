@@ -8,7 +8,7 @@ Five minutes on your own machine, with pretend files. Do this before connecting 
 2. `hermes gateway restart`, then turn on **Hermes Organizer** in Capabilities → Plugins.
 3. In the Organizer page, click **Try the demo**.
 
-Since 0.4.0 the plugin reads no environment variable inside Hermes, so the old `.env` lines (`ORGANIZER_DATA_DIR`, `ORGANIZER_DRIVE_CHANNEL`) do nothing there; remove them if you added them.
+Since 0.4.0 no setting comes from an environment variable inside Hermes, so the old `.env` lines (`ORGANIZER_DATA_DIR`, `ORGANIZER_DRIVE_CHANNEL`) do nothing there; remove them if you added them.
 
 **Check**
 
