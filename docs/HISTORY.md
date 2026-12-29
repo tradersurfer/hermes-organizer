@@ -87,7 +87,8 @@ otherwise the OCR-only result stands, and `vision_used` stays `False`.
 export GEMINI_API_KEY="your-free-key-here"
 ```
 
-(`VISION_API_KEY` also works as a fallback. The key is sent only as the
+(Up to 0.4.0 `VISION_API_KEY` also worked as a fallback. It is no longer
+read: use `GEMINI_API_KEY`. The key is sent only as the
 `x-goog-api-key` request header, never in the URL, and is never logged,
 printed, or stored. Model override: `GEMINI_MODEL`, default
 `gemini-3.5-flash` — verified live 2026-11-12; `gemini-2.5-flash` returns
