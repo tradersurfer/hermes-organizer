@@ -65,7 +65,7 @@ def main() -> int:
             hint = ("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID "
                     "to enable")
         else:
-            hint = "set GEMINI_API_KEY or connect Gemini to enable"
+            hint = "set GEMINI_API_KEY to enable"
         print(f"Vision: {args.vision} (no {vision.provider} credentials "
               f"found — OCR only; {hint})")
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`VISION_API_KEY` is no longer read.** It was an undocumented stand-in for the Gemini key, and Teknium asked for it to go when he approved NousResearch/hermes-agent#174458. If you used it, save the same key as `GEMINI_API_KEY`. Until you do, scans run on OCR alone and the scan tells you to set `GEMINI_API_KEY`.
+- A new test fails if the code ever reads a key that `plugin.yaml` does not list.
+
 ## 0.4.0
 
 Teknium's review of NousResearch/hermes-agent#174458, and what we found while fixing it.

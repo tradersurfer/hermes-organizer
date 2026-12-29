@@ -372,11 +372,7 @@ class VisionBridge:
             self.engine_label = CLOUDFLARE_ENGINE_LABEL
             self.api_key = None
         else:
-            self.api_key = (
-                api_key
-                or get_credential("GEMINI_API_KEY")
-                or get_credential("VISION_API_KEY")
-            )
+            self.api_key = api_key or get_credential("GEMINI_API_KEY")
             self.model = model or str(settings.get("gemini_model"))
             self.engine_label = self.model
             self.api_token = None

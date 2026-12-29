@@ -3,11 +3,13 @@
 No live Gemini calls here: urllib.request.urlopen is mocked everywhere.
 The live test waits for a real GEMINI_API_KEY (see README v0.3 section).
 """
+import ast
 import base64
 import io
 import json
 import os
 import sys
+import types
 import urllib.error
 from unittest import mock
 
@@ -151,7 +153,6 @@ def test_gemini_400_raises_auth_error_and_sets_flag():
 def test_missing_key_raises_without_request(monkeypatch):
     # Fully keyless: no env key AND no stored credential resolves.
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("VISION_API_KEY", raising=False)
     bridge = VisionBridge(provider="gemini", api_key=None, min_interval=0, backoff_base=0)
     assert not bridge.available()
     with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
@@ -165,13 +166,76 @@ def test_missing_key_raises_without_request(monkeypatch):
 def test_no_key_means_unavailable_and_no_request(monkeypatch):
     """No key: unavailable, and no other credential store is consulted."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("VISION_API_KEY", raising=False)
     bridge = VisionBridge(provider="gemini", api_key=None, min_interval=0, backoff_base=0)
     assert not bridge.available()
     with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
         with pytest.raises(VisionAuthError):
             bridge.extract(LOGO_JPG)
         fake.assert_not_called()
+
+
+def _fake_scope(monkeypatch, get_secret):
+    """Stand in for Hermes's secret scope."""
+    agent = types.ModuleType("agent")
+    agent.__path__ = []
+    scope = types.ModuleType("agent.secret_scope")
+    scope.get_secret = get_secret
+    monkeypatch.setitem(sys.modules, "agent", agent)
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", scope)
+
+
+def _assert_no_key_and_told_which_to_set():
+    bridge = VisionBridge(provider="gemini", min_interval=0, backoff_base=0)
+    assert bridge.api_key is None
+    assert not bridge.available()
+    with mock.patch("hermes_organizer.ocr._open_keyed") as fake:
+        with pytest.raises(VisionAuthError, match="GEMINI_API_KEY") as info:
+            bridge.extract(LOGO_JPG)
+        fake.assert_not_called()
+    assert FAKE_KEY not in str(info.value)
+
+
+def test_the_old_vision_api_key_is_ignored(monkeypatch):
+    """Teknium's approval of NousResearch/hermes-agent#174458: only the
+    documented GEMINI_API_KEY counts, on the command line too."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("VISION_API_KEY", FAKE_KEY)
+    _assert_no_key_and_told_which_to_set()
+
+
+def test_the_old_vision_api_key_is_never_asked_for_in_hermes(monkeypatch):
+    asked = []
+
+    def get_secret(name, default=None):
+        asked.append(name)
+        return FAKE_KEY if name == "VISION_API_KEY" else None
+
+    _fake_scope(monkeypatch, get_secret)
+    _assert_no_key_and_told_which_to_set()
+    assert asked == ["GEMINI_API_KEY"]
+
+
+def test_every_key_the_code_reads_is_in_the_manifest():
+    """A key the manifest does not list is one the user cannot know about."""
+    import yaml
+
+    plugin = os.path.join(REPO_ROOT, "hermes-plugin")
+    with open(os.path.join(plugin, "plugin.yaml"), encoding="utf-8") as fh:
+        listed = {e["name"] for e in yaml.safe_load(fh)["optional_env"]}
+    read = set()
+    for folder, _dirs, names in os.walk(plugin):
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call)
+                        and getattr(node.func, "id", None) == "get_credential"):
+                    assert isinstance(node.args[0], ast.Constant), name
+                    read.add(node.args[0].value)
+    assert "GEMINI_API_KEY" in read
+    assert read <= listed
 
 
 def test_no_code_loads_from_outside_the_package():
