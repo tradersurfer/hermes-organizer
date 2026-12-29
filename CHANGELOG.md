@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
+
+A small release: the one thing Teknium asked for when he approved 0.4.0, and what we found while checking it. Nothing changes in how files are read, approved, moved or undone.
 
 - **`VISION_API_KEY` is no longer read.** It was an undocumented stand-in for the Gemini key, and Teknium asked for it to go when he approved NousResearch/hermes-agent#174458. If you used it, save the same key as `GEMINI_API_KEY`. Until you do, scans run on OCR alone and the scan tells you to set `GEMINI_API_KEY`.
 - A new test fails if the code ever reads a key that `plugin.yaml` does not list.
+- **Fixed: `run_scan.py` stopped with an error on its default settings.** Since 0.4.0 vision is off until you turn it on, but the command line still tried to start it. A plain scan now runs on OCR alone and says so. A vision setting that cannot be used no longer stops a scan either. The plugin inside Hermes never had this problem.
+- **The docs now name every environment variable the plugin looks at.** `GEMINI_MODEL` and `CLOUDFLARE_MODEL` pick the model on the command line and were missing from the plugin README. It also said the plugin reads no environment variable inside Hermes. No setting comes from one, but it does look at `HERMES_HOME` and the names of Windows's system folders, to know which folders to leave alone. A new test fails if one is ever left out.
+- The cover image shows the current version.
 
 ## 0.4.0
 
