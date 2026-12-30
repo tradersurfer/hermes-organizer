@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Repository cleanup only. No change to how files are read, approved, moved or undone.
+
+- Removed internal agent handoff and planning notes from the public tree.
+- Added CONTRIBUTING.md and SECURITY.md.
+- `.gitignore` now keeps handoff and review briefs, and local secret files, out of the repository.
+
 ## 0.4.1
 
 A small release: the one thing Teknium asked for when he approved 0.4.0, and what we found while checking it. Nothing changes in how files are read, approved, moved or undone.
