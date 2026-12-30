@@ -46,7 +46,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from hermes_organizer import execution, local_drive, workspace  # noqa: E402
-from hermes_organizer.proposals import load_approvals, load_proposals  # noqa: E402
+from hermes_organizer.proposals import (  # noqa: E402
+    load_approvals, load_proposals, root_for)
 
 
 def _print_plan(planned: dict) -> None:
@@ -55,6 +56,10 @@ def _print_plan(planned: dict) -> None:
         for problem in planned["refused"]:
             print(f"  - {problem}")
     for step in planned["steps"]:
+        if step["proposed_filename"] == step["original_name"]:
+            print(f"  move: {step['original_name']!r} (keeps its name) -> "
+                  f"{step['target_folder_path']}")
+            continue
         print(
             f"  rename+move: {step['original_name']!r} -> "
             f"{step['proposed_filename']!r} in {step['target_folder_path']}"
@@ -100,9 +105,9 @@ def main() -> int:
     ap.add_argument("--log", default=None,
                     help="Execution log path (default execution-log.jsonl, "
                     "or one per folder for files on this computer)")
-    ap.add_argument("--root", default="root",
-                    help="Drive folder ID the target paths resolve from "
-                    "(default: root = My Drive)")
+    ap.add_argument("--root", default=None,
+                    help="Drive folder ID to make the new folders in; 'root' "
+                    "is the top of My Drive (default: the scanned folder)")
     args = ap.parse_args()
 
     if args.verify:
@@ -166,6 +171,7 @@ def main() -> int:
         proposals_doc = load_proposals(args.proposals)
         approvals_doc = load_approvals(args.approvals)
         drive = local_drive.writer_for(proposals_doc.get("store"))
+        root = root_for(proposals_doc, args.root)
     except (OSError, ValueError, execution.ExecutionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -183,7 +189,7 @@ def main() -> int:
             report = execution.execute(
                 proposals_doc, approvals_doc, drive, log_path,
                 execute=True, write_token=token,
-                root_folder_id=args.root,
+                root_folder_id=root,
             )
         except execution.ExecutionError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -210,7 +216,7 @@ def main() -> int:
         return 0
 
     planned = execution.plan(
-        proposals_doc, approvals_doc, drive, root_folder_id=args.root
+        proposals_doc, approvals_doc, drive, root_folder_id=root
     )
     print("Dry-run — nothing was renamed, moved, or created:")
     _print_plan(planned)

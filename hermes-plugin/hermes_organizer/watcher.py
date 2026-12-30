@@ -23,6 +23,7 @@ from .indexer import DriveIndexer, list_local_images
 from .naming import (
     deduplicate_filenames,
     document_date,
+    has_clear_name,
     propose_filename,
     review_proposal,
 )
@@ -248,7 +249,7 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
                       vision: VisionBridge | None = None,
                       vision_mode: str = "auto",
                       folder_id: str | None = None,
-                      root_folder_id: str = "root",
+                      root_folder_id: str | None = None,
                       on_progress=None, seen=None, on_skip=None,
                       on_left_out=None,
                       on_unsupported=None) -> list[OrganizerResult]:
@@ -259,8 +260,8 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
     ``vision``, ``vision_mode``, ``on_progress``, ``on_skip``, ``seen``,
     ``on_left_out`` and ``on_unsupported`` behave as in scan_local_folder.
 
-    Target folders are resolved from ``root_folder_id`` (My Drive by
-    default) and listed read-only, so a proposal colliding with a file
+    Target folders are resolved from ``root_folder_id``: unless given, the
+    scanned folder, or My Drive for the sweep. They are listed read-only, so a proposal colliding with a file
     already in its destination gets its _2/_3/... suffix at proposal
     time; a target folder that does not exist yet has nothing to
     collide with.
@@ -289,7 +290,8 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
         files,
         lambda f: indexer.download(
             f.file_id, _working_copy_path(download_dir, f, used_names)),
-        _drive_target_names(indexer, root_folder_id), audit_log=audit_log,
+        _drive_target_names(indexer, root_folder_id or folder_id or "root"),
+        audit_log=audit_log,
         vision=vision, vision_mode=vision_mode, on_progress=on_progress,
         seen=seen, on_skip=on_skip,
     )
@@ -442,6 +444,8 @@ def _build_result(f, text: str, engine: str,
             except ValueError:
                 mtime = None
         proposed, folder = propose_filename(f.name, classification.subcategory, cleaned, mtime)
+        if has_clear_name(f.name):
+            proposed = f.name  # only the folder is a suggestion
         date_from = "text" if document_date(cleaned) else "file"
     return OrganizerResult(
         metadata=meta, extracted_text=cleaned, ocr_engine=engine,

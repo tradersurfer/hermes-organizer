@@ -64,7 +64,8 @@ try:
         from hermes_organizer.ocr import VisionBridge  # noqa: E402
         from hermes_organizer.proposals import (  # noqa: E402
             build_approvals, load_approvals, load_proposals,
-            match_approvals, subset_proposals, write_proposals)
+            match_approvals, root_for, subset_proposals,
+            write_proposals)
         from hermes_organizer.report import (  # noqa: E402
             build_image_lookup, render_html)
         from hermes_organizer.schemas import OrganizerResult  # noqa: E402
@@ -80,7 +81,8 @@ try:
         from .hermes_organizer.ocr import VisionBridge
         from .hermes_organizer.proposals import (
             build_approvals, load_approvals, load_proposals,
-            match_approvals, subset_proposals, write_proposals)
+            match_approvals, root_for, subset_proposals,
+            write_proposals)
         from .hermes_organizer.report import build_image_lookup, render_html
         from .hermes_organizer.schemas import OrganizerResult
         from .hermes_organizer.watcher import (
@@ -168,6 +170,22 @@ def _where(store: dict | None) -> dict:
     if store:
         return {"place": "computer", "folder": store["root"]}
     return {"place": "drive"}
+
+
+def _stays_put(entries: list[dict], root: str) -> bool:
+    """Do these Drive files end up inside the folder they are in now? The
+    run refuses a file that is no longer in its ``source_folder_ids``."""
+    return root != "root" and bool(entries) and all(
+        root in (e.get("source_folder_ids") or []) for e in entries)
+
+
+def _inside(doc: dict, root: str) -> dict:
+    """Where on Drive a plan's folders are, for the page and the agent."""
+    if doc.get("store"):
+        return {}
+    entries = [e for e in doc["proposals"] if e.get("proposed_filename")]
+    return {"inside": "scanned folder" if _stays_put(entries, root)
+            else "My Drive" if root == "root" else f"folder ID {root}"}
 
 
 def _vision_bridge():
@@ -319,6 +337,10 @@ def _digest(*parts) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
+def _keeps_name(entry: dict) -> bool:
+    return entry["proposed_filename"] == entry["original_name"]
+
+
 def _describe_run(proposals_doc: dict, approvals_doc: dict,
                   args: dict) -> tuple[list[str], str, str]:
     """(lines, digest, place) for a real organizer_execute call.
@@ -331,14 +353,17 @@ def _describe_run(proposals_doc: dict, approvals_doc: dict,
     if problems:
         raise ValueError(" ".join(problems))
     store = proposals_doc.get("store")
-    root = args.get("root_folder_id", "root")
+    root = root_for(proposals_doc, args.get("root_folder_id"))
     place = f"in {_shown(store['root'])} on this computer" if store \
         else "in Google Drive"
     if not store and root != "root":
-        place += f", inside the folder with ID {_shown(root)}"
-    lines = [f"{_shown(e['original_name'])} -> "
-             f"{_shown(e['proposed_filename'])} "
-             f"(into {_shown(e['target_folder_path'])})" for e in entries]
+        place += (", inside the folder they are in now (ID "
+                  f"{_shown(root)})" if _stays_put(entries, root)
+                  else f", inside the folder with ID {_shown(root)}")
+    lines = [(f"{_shown(e['original_name'])} keeps its name "
+              if _keeps_name(e) else f"{_shown(e['original_name'])} -> "
+              f"{_shown(e['proposed_filename'])} ")
+             + f"(into {_shown(e['target_folder_path'])})" for e in entries]
     return lines, _digest(place, [
         [e["file_id"], e["original_name"], e["proposed_filename"],
          e["target_folder_path"], e.get("source_folder_ids")]
@@ -395,10 +420,12 @@ def approval_request(tool_name, args) -> dict | None:
 
     try:
         if name == "organizer_execute":
+            doc = load_proposals(_path(args, "proposals_path"))
             lines, digest, place = _describe_run(
-                load_proposals(_path(args, "proposals_path")),
-                load_approvals(_path(args, "approvals_path")), args)
-            what = "rename and move"
+                doc, load_approvals(_path(args, "approvals_path")), args)
+            what = ("move" if all(_keeps_name(e) for e in doc["proposals"]
+                                  if e.get("proposed_filename"))
+                    else "rename and move")
         else:
             lines, digest, place = _describe_undo(
                 _execution.load_log(_path(args, "log_path")))
@@ -516,6 +543,9 @@ def organizer_scan(args, **kwargs) -> str:
                   "on_unsupported": not_read.append}
         audit_log = _path(parsed, "audit_log")
         store = look_only = None
+        # New folders go inside the Drive folder that was scanned, the way
+        # they do for a folder on this computer.
+        root = {"drive_root": drive_folder_id} if drive_folder_id else {}
         if drive_folder_id:
             # Working copies stay inside the plugin's data folder too, and
             # go once they are read, unless a folder was asked for.
@@ -563,6 +593,7 @@ def organizer_scan(args, **kwargs) -> str:
                 "vision_mode": vision_mode,
                 **({"store": store} if store else {}),
                 **({"look_only": look_only} if look_only else {}),
+                **root,
                 **summary,
                 "not_read": not_read,
                 "not_scanned": sum(left_out),
@@ -570,7 +601,7 @@ def organizer_scan(args, **kwargs) -> str:
             })
         if proposals_path:
             write_proposals(results, proposals_path, source=source,
-                            store=store, look_only=look_only)
+                            store=store, look_only=look_only, **root)
         if seen is not None:
             seen.save()
         activity.finish(warning)
@@ -591,7 +622,15 @@ def organizer_scan(args, **kwargs) -> str:
         if _CORE and isinstance(exc, drive_channel.DriveAuthError):
             return _err(f"organizer_scan failed: {exc}", what_now=(
                 "Tell the user Google Drive is not signed in for the "
-                "Organizer, and stop. Do not download the files with "
+                "Organizer, and stop. If Drive is already connected in "
+                "Hermes, say that this is a separate sign-in: Hermes keeps "
+                "one per plugin, and the Organizer cannot use the "
+                "connector's. Two ways on, for them to choose: set up the "
+                "Organizer's own Drive sign-in (its README, 'Connect Google "
+                "Drive'; a few steps in Google Cloud, then one command in "
+                "their terminal), or name a folder on the computer Hermes "
+                "runs on, which needs no sign-in. Do not look for another "
+                "sign-in, key or token to use. Do not download the files with "
                 "another tool to scan them here: the names would be for "
                 "the copies, and the copies cannot be moved."))
         return _err(f"organizer_scan failed: {exc}")
@@ -620,7 +659,8 @@ def organizer_propose(args, **kwargs) -> str:
         doc = write_proposals(results, proposals_path,
                               source=payload.get("source", ""),
                               store=payload.get("store"),
-                              look_only=payload.get("look_only"))
+                              look_only=payload.get("look_only"),
+                              drive_root=payload.get("drive_root"))
         return _ok({
             "proposals_path": proposals_path,
             "entries": len(doc["proposals"]),
@@ -715,12 +755,13 @@ def organizer_execute(args, **kwargs) -> str:
         approvals_path = _path(parsed, "approvals_path")
         if not proposals_path or not approvals_path:
             return _err("Pass 'proposals_path' and 'approvals_path'.")
-        root_folder_id = parsed.get("root_folder_id", "root")
         do_execute = _flag(parsed, "execute")
         proposals_doc = load_proposals(proposals_path)
         approvals_doc = load_approvals(approvals_path)
+        root_folder_id = root_for(proposals_doc, parsed.get("root_folder_id"))
         drive = local_drive.writer_for(proposals_doc.get("store"))
-        where = _where(proposals_doc.get("store"))
+        where = {**_where(proposals_doc.get("store")),
+                 **_inside(proposals_doc, root_folder_id)}
         log_path = _path(parsed, "log_path", local_drive.log_name(
             drive.store["root"]) if drive.store else workspace.DEFAULT_LOG)
         if not do_execute:

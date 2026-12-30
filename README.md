@@ -87,9 +87,11 @@ Every proposal in a proposals file must be approved for it to run. To run part o
 | Legal & Personal Identity | Contract, ID Documentation, Property Record |
 | Technical & Work Assets | Architecture Diagram, Whiteboard Brainstorm, Code Screenshot, Domain Research, Brand Assets, Product Photo |
 
+A file that already has a clear name keeps it and gets only a folder. Crypto Transaction is for real transactions: news, charts and memes about crypto go to human review.
+
 ## Limits
 
-- On your computer, files move only inside the folder that was scanned, and only those directly in it: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
+- Files move only inside the folder that was scanned, on your computer or on Drive, and only those directly in it: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
 - Undo leaves the folders it made, empty. It will not put back a file you edited after it moved.
 - Drive scans cover images. PDFs are read in local scans, and need `pdf2image` and poppler.
 - OCR and the category keywords are English.

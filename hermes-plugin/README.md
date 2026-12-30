@@ -33,7 +33,9 @@ In chat, Hermes shows you the plan and asks before anything moves: every real ru
 
 **Using Hermes Cloud?** "The computer Hermes runs on" is then a server, not your laptop. It cannot open `C:\Users\...`, and says so. Ask a Hermes that runs on the laptop, or scan a Google Drive folder.
 
-- Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
+- Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. The same goes for a Google Drive folder.
+- **A file that already has a clear name keeps it** and gets only a folder. `IMG_0042.jpg`, `Screenshot 2026-11-11.png` and `image (3).png` get a new name; `kitchen remodel quote.pdf` does not.
+- **A picture that is only about bitcoin or crypto** (news, a chart, a meme) goes to you for review. Only a real transaction, like a filled order or a receipt with a fee, is filed under Crypto Transactions.
 - A name that is taken is never overwritten.
 - A file you edited, replaced or moved since the scan is left alone.
 - **Undo** puts files back under their old names. The folders it made stay, empty. A file you edited after it moved is not put back.
@@ -56,6 +58,8 @@ In chat, Hermes shows you the plan and asks before anything moves: every real ru
 ## Connect Google Drive
 
 Hermes does the signing in. The plugin never sees your token.
+
+**Already connected Drive in Hermes?** This is a second, separate sign-in. Hermes keeps one per plugin, and this plugin cannot use the Drive connector's. If you would rather not set it up, scan a folder on your computer: that needs no sign-in at all.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, enable the **Google Drive API**, and create an OAuth client of type **Desktop app**. Add yourself as a test user on the consent screen. While the consent screen is in "Testing", Google ends the sign-in after 7 days; publish it to "In production" to stay signed in.
 2. Put the client in your Hermes `.env`:

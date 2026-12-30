@@ -106,6 +106,8 @@ def test_a_drive_scan_says_what_its_limit_and_its_types_left_out(
 def test_a_look_only_scan_cannot_be_approved(
         api, tools, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    monkeypatch.setitem(TEXT, "gold btc (1).png",
+                        "Bitcoin\nBTC\nYou bought $50.00 of bitcoin")
     out = _scan(tools, folder=str(_fill(tmp_path / "home" / "cache")))
     assert out["classified"] and "look_only" in out
     board = _run(api.get_board())
@@ -145,24 +147,23 @@ def test_a_missing_folder_here_still_gets_the_old_help(tools, tmp_path):
         tools, folder=str(tmp_path / "nope"))["error"]
 
 
-def test_a_date_from_the_file_is_marked(api, tools, tmp_path):  # noqa: F811
+def test_a_date_from_the_file_is_marked(
+        api, tools, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(TEXT, "IMG_0001.png", "Receipt\nsubtotal\ntotal")
     folder = _fill(tmp_path / "in")
-    Image.new("RGB", (32, 32), "red").save(folder / "dated.png")
-    TEXT_DATED = "Receipt\nsubtotal\ntotal 03/02/2026"
-    TEXT["dated.png"] = TEXT_DATED
-    try:
-        out = _scan(tools, folder=str(folder))
-    finally:
-        del TEXT["dated.png"]
+    Image.new("RGB", (32, 32), "red").save(folder / "IMG_0002.png")
+    monkeypatch.setitem(TEXT, "IMG_0002.png",
+                        "Receipt\nsubtotal\ntotal 03/02/2026")
+    out = _scan(tools, folder=str(folder))
     where = {r["metadata"]["original_name"]: (r["date_from"],
                                               r["proposed_filename"])
              for r in out["results"]}
-    assert where["dated.png"][0] == "text"
-    source, name = where["gold btc (1).png"]
+    assert where["IMG_0002.png"][0] == "text"
+    source, name = where["IMG_0001.png"]
     assert source == "file" and name.startswith("2026-04-14")
     assert where["gold btc (2).png"] == (None, None)
     rows = {r["original_name"]: r for r in _run(api.get_board())["rows"]}
-    assert rows["gold btc (1).png"]["date_from"] == "file"
+    assert rows["IMG_0001.png"]["date_from"] == "file"
 
 
 def test_the_page_gets_files_with_the_same_contents(
@@ -183,6 +184,10 @@ def test_a_drive_that_is_not_signed_in_says_to_stop(tools, monkeypatch):
     monkeypatch.setattr(tools, "scan_drive_sample", refuse)
     out = _scan(tools, drive_folder_id="abc")
     assert out["status"] == "error" and "stop" in out["what_now"]
+    # A connector that works in Hermes is a different sign-in (problem 12).
+    assert "separate sign-in" in out["what_now"]
+    assert "needs no sign-in" in out["what_now"]
+    assert "Do not look for another" in out["what_now"]
 
 
 @pytest.mark.parametrize("name", [
@@ -206,3 +211,5 @@ def test_the_agent_is_told_not_to_go_around_the_organizer(tools):
         scan = fh.read()
     assert "Never scan copies" in scan
     assert "with another tool" in scan and "never offer to" in scan
+    # Problem 15: it read the plugin's code and listed Hermes's own files.
+    assert "Do not read the plugin's code" in scan
