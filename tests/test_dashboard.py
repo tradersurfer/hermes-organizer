@@ -425,7 +425,8 @@ def test_pane_node_syntax():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    check_path = "/tmp/organizer-pane-check.mjs"
+    import tempfile
+    check_path = os.path.join(tempfile.gettempdir(), "organizer-pane-check.mjs")
     shutil.copy(PANE_PATH, check_path)
     proc = subprocess.run([node, "--check", check_path],
                           capture_output=True, text=True, timeout=60)

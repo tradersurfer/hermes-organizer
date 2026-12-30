@@ -61,7 +61,7 @@ def stale() -> list[str]:
     problems = [
         f"out of date: {path.relative_to(ROOT)}"
         for path, content in want.items()
-        if not path.is_file() or path.read_bytes() != content
+        if not path.is_file() or path.read_bytes().replace(b"\r\n", b"\n") != content.replace(b"\r\n", b"\n")
     ]
     problems += [
         f"no longer in the source: {path.relative_to(ROOT)}"
