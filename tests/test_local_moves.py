@@ -66,7 +66,18 @@ def _all_ids(doc):
 
 
 def _tool(tools, name, **args):
-    return json.loads(getattr(tools, name)(args))
+    kwargs = {}
+    if (name in ("organizer_execute", "organizer_rollback")
+            and args.get("execute") is True):
+        in_hermes = False
+        try:
+            in_hermes = bool(tools.settings.bound()) or bool(tools.in_hermes())
+        except Exception:
+            in_hermes = False
+        if not in_hermes:
+            # Tests stand in for a person confirming a command-line run.
+            kwargs["human_confirmed"] = True
+    return json.loads(getattr(tools, name)(args, **kwargs))
 
 
 def test_the_whole_loop_on_real_files(tools, downloads):
@@ -313,16 +324,16 @@ def test_a_locked_file_stops_the_run_and_the_rest_can_be_undone(
     before = _tree(downloads)
     path, doc = _scan(tools, downloads)
     paths = _approve(tools, path, _all_ids(doc))
-    real = os.rename
+    real = local_drive._rename_exclusive
 
     def busy(src, dst):
         if "0099" in str(src):
             raise PermissionError(13, "in use")
         return real(src, dst)
-    monkeypatch.setattr(local_drive.os, "rename", busy)
+    monkeypatch.setattr(local_drive, "_rename_exclusive", busy)
     out = _tool(tools, "organizer_execute", **paths, execute=True)
     assert out["status"] == "error" and "another program" in out["error"]
-    monkeypatch.setattr(local_drive.os, "rename", real)
+    monkeypatch.setattr(local_drive, "_rename_exclusive", real)
     log = _run_log(tools)
     back = _tool(tools, "organizer_rollback", log_path=log, execute=True)
     assert back["status"] == "success"
@@ -338,8 +349,12 @@ def _run_log(tools):
 def test_there_is_no_delete_in_the_local_channel():
     import inspect
     src = inspect.getsource(local_drive)
-    for word in ("unlink", "remove(", "rmdir", "rmtree", "os.replace", "shutil"):
+    for word in ("remove(", "rmdir", "rmtree", "os.replace", "shutil"):
         assert word not in src
+    # unlink is only the second half of an exclusive rename: the new name
+    # is created first, then the old name is dropped. Nothing else unlinks.
+    assert src.count("unlink") == 2
+    assert "os.link(source, target)" in src
 
 
 
@@ -409,11 +424,11 @@ def test_the_command_line_moves_and_undoes(downloads, tmp_path):
     files = ("--proposals", "p.json", "--approvals", "a.json")
     run("run_execute.py", *files)
     assert _tree(downloads) == before
-    run("run_execute.py", *files, "--execute")
+    run("run_execute.py", *files, "--execute", "--yes")
     assert len(set(before) & set(_tree(downloads))) == 1  # notes.txt
     [log] = tmp_path.glob("execution-log-local-*.jsonl")
     assert "3/3 verified ok" in run("run_execute.py", "--verify", str(log))
-    run("run_execute.py", "--rollback", str(log), "--execute")
+    run("run_execute.py", "--rollback", str(log), "--execute", "--yes")
     assert _tree(downloads) == before
 
 

@@ -37,6 +37,29 @@ class Client:
         assert out["result"]["isError"] is (body["status"] != "success")
         return body
 
+    def tool_confirmed(self, name, args, confirm=True):
+        """A host that can ask the person, then answer the elicitation."""
+        self.n += 1
+        call_id = self.n
+        self.proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": call_id, "method": "tools/call",
+            "params": {"name": name, "arguments": args}}) + "\n")
+        self.proc.stdin.flush()
+        ask = json.loads(self.proc.stdout.readline())
+        assert ask["method"] == "elicitation/create"
+        assert "rename and move" in ask["params"]["message"] or \
+            "undo the changes" in ask["params"]["message"]
+        self.proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": ask["id"],
+            "result": {"action": "accept" if confirm else "decline",
+                       "content": {"confirm": confirm}}}) + "\n")
+        self.proc.stdin.flush()
+        out = json.loads(self.proc.stdout.readline())
+        assert out["id"] == call_id
+        body = json.loads(out["result"]["content"][0]["text"])
+        assert out["result"]["isError"] is (body["status"] != "success")
+        return body
+
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
@@ -98,7 +121,55 @@ def test_the_gates_hold_over_mcp(client):
     run = {k: ok[k] for k in ("proposals_path", "approvals_path")}
     assert client.tool("organizer_execute", run)["mode"] == "dry-run"
     assert _drive(client) == before
-    done = client.tool("organizer_execute", {**run, "execute": True})
-    assert [r["file_id"] for r in done["executed"]] == [file_id]
-    changed = [i for i, f in before.items() if _drive(client)[i] != f]
-    assert changed == [file_id]
+    # Approving over MCP is not a person's yes. Without a host that can
+    # ask, a real run is refused and nothing moves.
+    refused = client.tool("organizer_execute", {**run, "execute": True})
+    assert refused["status"] == "error"
+    assert "confirm" in refused["error"]
+    assert _drive(client) == before
+
+
+def test_mcp_execute_runs_only_after_the_host_asks(tmp_path_factory):
+    data = tmp_path_factory.mktemp("mcp-ask")
+    subprocess.run(
+        [sys.executable, os.path.join(REPO_ROOT, "hermes-plugin", "demo",
+                                      "seed_demo.py"), "--data-dir", str(data)],
+        check=True, stdout=subprocess.DEVNULL)
+    client = Client(data)
+    client.data = data
+    try:
+        hello = client.ask("initialize", {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {"elicitation": {}}})
+        assert hello["result"]["protocolVersion"] == "2025-03-26"
+        scan = client.tool("organizer_scan", {
+            "drive_folder_id": "demo-inbox", "vision": "off"})
+        file_id = scan["results"][0]["metadata"]["file_id"]
+        ok = client.tool("organizer_approve", {
+            "proposals_path": scan["proposals_path"],
+            "approvals_path": "b-approvals.json",
+            "batch_proposals_path": "b.json",
+            "approved_file_ids": [file_id]})
+        run = {k: ok[k] for k in ("proposals_path", "approvals_path")}
+        before = _drive(client)
+        declined = client.tool_confirmed(
+            "organizer_execute", {**run, "execute": True}, confirm=False)
+        assert declined["status"] == "error"
+        assert _drive(client) == before
+        done = client.tool_confirmed(
+            "organizer_execute", {**run, "execute": True})
+        assert [r["file_id"] for r in done["executed"]] == [file_id]
+        changed = [i for i, f in before.items() if _drive(client)[i] != f]
+        assert changed == [file_id]
+        undo = client.tool_confirmed(
+            "organizer_rollback",
+            {"log_path": done["log_path"], "execute": True})
+        assert undo["status"] == "success"
+        restored = _drive(client)[file_id]
+        original = before[file_id]
+        assert restored["name"] == original["name"]
+        assert restored["parents"] == original["parents"]
+    finally:
+        client.proc.stdin.close()
+        client.proc.wait(10)
+        client.proc.stdout.close()
