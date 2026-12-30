@@ -2,8 +2,9 @@
 
 Build notes from v0.2 to v0.7.0 (November 2026), kept because they explain
 why the design is the way it is. They describe the code as it was on each
-date. For how it works now, read the [README](../README.md) and
-[ARCHITECTURE.md](../ARCHITECTURE.md); for what changed since, the
+date. Some commands and credential paths below are historical and no longer
+match the current plugin. For how it works now, read the [README](../README.md)
+and [ARCHITECTURE.md](../ARCHITECTURE.md); for what changed since, the
 [CHANGELOG](../CHANGELOG.md).
 
 ## v0.2 (2026-11-12) — read-only improvement pass
@@ -94,11 +95,10 @@ printed, or stored. Model override: `GEMINI_MODEL`, default
 `gemini-3.5-flash` — verified live 2026-11-12; `gemini-2.5-flash` returns
 HTTP 404 for new keys and `gemini-3.8-flash` 503s under load.)
 
-No env key? The bridge falls back to the stored `custom.gemini`
-connector credential (added via the secure link; see
-`~/workspace/custom-connectors/custom.gemini/CONNECTOR.md`). It resolves
-through the authd surrogate (`?key=` placement) and is likewise never
-logged or stored. Env key takes precedence when both exist.
+No env key? The bridge fell back to a stored connector credential. It
+resolved through the authd surrogate (`?key=` placement) and was likewise
+never logged or stored. Env key took precedence when both existed. That
+fallback was removed in plugin 0.4.0.
 
 ### Running a scan with vision
 
