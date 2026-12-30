@@ -31,6 +31,8 @@ No Google account and no keys. Open the Organizer page and click **Scan my Downl
 
 In chat, Hermes shows you the plan and asks before anything moves: every real run and every undo opens Hermes's own approval prompt with each old name, new name and folder. Your agent cannot answer that prompt for you.
 
+**Using Hermes Cloud?** "The computer Hermes runs on" is then a server, not your laptop. It cannot open `C:\Users\...`, and says so. Ask a Hermes that runs on the laptop, or scan a Google Drive folder.
+
 - Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
 - A name that is taken is never overwritten.
 - A file you edited, replaced or moved since the scan is left alone.
@@ -119,5 +121,6 @@ Outside Hermes (the command line, tests), `ORGANIZER_DATA_DIR` moves the data fo
 ## Limits
 
 - A scan covers the files directly in a folder, not the folders inside it.
-- Drive scans cover images, not PDFs.
+- Drive scans cover images, not PDFs, and read 10 unless you ask for more. The scan says how many are left.
+- Only PNG, JPG, WebP and (on your computer) PDF files are read. The scan names the others it found.
 - Against a remote Hermes, the live socket may be unavailable; the page then refreshes every 5 seconds.

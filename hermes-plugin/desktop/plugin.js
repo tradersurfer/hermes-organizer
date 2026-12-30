@@ -194,7 +194,11 @@ function ActivityBar(props) {
 function FileRow(props) {
   const f = props.file
   const badge = STATUS_BADGE[f.status]
-  const details = [f.subcategory, confidencePct(f.confidence)].filter(Boolean).join(' · ')
+  const details = [
+    f.subcategory, confidencePct(f.confidence),
+    f.date_from === 'file' ? 'date is when the file was saved' : '',
+  ].filter(Boolean).join(' · ')
+  const same = f.duplicate_of ? jsx(Text, { key: 'same', dim: true, size: 11, children: 'Same contents as ' + f.duplicate_of }) : null
   const body = f.proposed_filename
     ? [
         jsx(Text, { key: 'from', dim: true, size: 11, children: f.original_name }),
@@ -208,10 +212,12 @@ function FileRow(props) {
             jsx(Text, { dim: true, size: 11, children: details }),
           ],
         }),
+        same,
       ]
     : [
         jsx(Text, { key: 'name', children: f.original_name }),
         jsx(Text, { key: 'why', dim: true, size: 11, children: confidencePct(f.confidence) + ', below the 60% needed to suggest a name' }),
+        same,
       ]
   return jsxs(props.onToggle ? 'label' : 'div', {
     style: {
@@ -356,7 +362,7 @@ function OrganizerPage(props) {
 
   const rows = useMemo(() => (board && board.rows) || [], [board])
   const selectable = useMemo(
-    () => rows.filter((r) => r.status === 'proposed' || r.status === 'restored'), [rows])
+    () => (board && board.look_only ? [] : rows.filter((r) => r.status === 'proposed' || r.status === 'restored')), [board, rows])
   const picked = selectable.filter((r) => checked[r.file_id]).map((r) => r.file_id)
 
   // One place for every backend call: busy state, errors, refresh.
@@ -499,10 +505,11 @@ function OrganizerPage(props) {
   const groups = GROUPS.map((g) => {
     const items = rows.filter((r) => g.statuses.includes(r.status))
     if (!items.length) return null
-    const canPick = g.key === 'waiting'
+    const canPick = g.key === 'waiting' && !board.look_only
+    const title = g.key === 'waiting' && board.look_only ? 'Suggested names' : g.title
     return jsxs('section', {
       children: [
-        jsx(Text, { strong: true, style: { paddingBottom: 4 }, children: g.title + ' (' + items.length + ')' }),
+        jsx(Text, { strong: true, style: { paddingBottom: 4 }, children: title + ' (' + items.length + ')' }),
         ...items.map((f) => jsx(FileRow, {
           file: f,
           checked: Boolean(checked[f.file_id]),
@@ -539,7 +546,7 @@ function OrganizerPage(props) {
     file ? jsxs('div', {
       style: { display: 'flex', gap: 6 },
       children: [
-        jsx(Tile, { value: waitingCount, label: 'need your OK' }),
+        jsx(Tile, { value: waitingCount, label: board.look_only ? 'suggested' : 'need your OK' }),
         jsx(Tile, { value: counts.approved, label: 'approved' }),
         jsx(Tile, { value: doneCount, label: 'done' }),
         jsx(Tile, { value: counts.review + counts.mismatch, label: 'need a look' }),
@@ -576,6 +583,10 @@ function OrganizerPage(props) {
         }),
       ],
     }, 'open') : null,
+
+    board.look_only ? jsx(Box, {
+      children: jsx(Text, { children: 'These files can be looked at but not moved: ' + board.look_only + '. To move files, scan the folder they really live in.' }),
+    }, 'look-only') : null,
 
     selectable.length && !run ? jsxs('div', {
       style: { display: 'flex', flexDirection: 'column', gap: 4 },
@@ -662,7 +673,7 @@ function announceScans(ctx) {
     const file = latest ? latest.file : null
     const isNew = known !== undefined && file && file !== known
     known = file
-    if (!isNew || pagesOpen || !latest.summary || !latest.summary.actionable) return
+    if (!isNew || pagesOpen || !latest.summary || !latest.summary.actionable || latest.summary.look_only) return
     host.notify({
       kind: 'info',
       message: 'Organizer: ' + plural(latest.summary.actionable, 'new name') + ' waiting for your OK.',

@@ -45,6 +45,10 @@ class OrganizerResult(BaseModel):
     )
     target_folder_path: str = Field(description="e.g. /Finance/Receipts/2026/")
     target_folder_id: str | None = Field(default=None, description="Resolved later, when writes are enabled")
+    date_from: str | None = Field(
+        default=None,
+        description="Where the date in the new name came from: 'text' (read in the file) or 'file' (when the file was saved); None without a new name",
+    )
     duplicate_of: str | None = Field(
         default=None,
         description="Original name of the first file with identical content, if this is a duplicate (flag only — never deleted or skipped)",

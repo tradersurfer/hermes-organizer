@@ -18,7 +18,8 @@ signals list, so signals never lie about what matched):
   "paid" never matches "unpaid", "irs" never matches "first".
 - long single words (len > 6, e.g. "agreement") -> plain substring, because
   OCR often jams words together ("SERVICEAGREEMENT" must still match).
-Regexes are pre-compiled once at import; filename signals stay substring.
+Regexes are pre-compiled once at import; filename signals stay substring,
+except the few that hide inside ordinary words (_WHOLE_WORD_SIGNALS).
 """
 from __future__ import annotations
 
@@ -74,11 +75,28 @@ def _score_text(lowered_texts: list[str]) -> dict[str, float]:
     return scores
 
 
+# Filename signals that also sit inside ordinary words: "nda" in Monday,
+# standard and calendar, "w2" in new2, "deed" in indeed. These count only as
+# a word of their own.
+_WHOLE_WORD_SIGNALS = {
+    p: re.compile(r"(?<![a-z0-9])" + p + r"s?(?![a-z0-9])")
+    for p in ("nda", "w2", "deed")
+}
+
+
+def _filename_has(pattern: str, name: str) -> bool:
+    """One check for scoring and for the signals list."""
+    whole = _WHOLE_WORD_SIGNALS.get(pattern)
+    if whole is None:
+        return pattern in name.lower()
+    # "MutualNDA.pdf" -> "Mutual NDA.pdf"
+    return whole.search(_CAMEL_SPLIT.sub(" ", name).lower()) is not None
+
+
 def _score_filename(name: str) -> dict[str, float]:
-    lowered = name.lower()
     scores: dict[str, float] = {}
     for pattern, sub, weight in FILENAME_SIGNALS:
-        if pattern in lowered:
+        if _filename_has(pattern, name):
             scores[sub] = scores.get(sub, 0.0) + weight
     return scores
 
@@ -103,7 +121,7 @@ def classify(original_name: str, extracted_text: str) -> VisualClassification:
             if _keyword_matches(keyword, sub, lowered_texts):
                 signals.append(f"text:{keyword}")
     for pattern, sub, _ in FILENAME_SIGNALS:
-        if pattern in original_name.lower():
+        if _filename_has(pattern, original_name):
             signals.append(f"filename:{pattern}")
 
     if not combined:

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+From a real test run on Hermes Cloud on 2026-12-29. What a file is called and where it goes does not change, apart from the "nda" fix.
+
+- **A scan says what it did not look at.** Files of a type it does not read (AVIF, video, code) are counted and named. Before, they were dropped without a word.
+- **A Drive scan says when its limit left files out.** It takes 10 unless told otherwise, and used to stop there silently.
+- **A look-only scan cannot be approved.** The page shows why instead of tick boxes that lead to a refusal, and no longer calls the place Drive.
+- **A Windows path on a hosted Hermes gets a real answer:** the folder is on another computer. It used to say "give a full path" to someone who just had.
+- **The agent is told, in the skills and the tool itself,** to scan the folder the user named, not a look-alike or copies, and never to rename, move or delete with another tool.
+- The page says when the date in a new name is only when the file was saved, and when a file has the same contents as another.
+- Fixed: "nda", "w2" and "deed" in a file name counted inside ordinary words, so "Monday" and "standard" pointed to Contract.
+
 ## 0.4.1
 
 A small release: the one thing Teknium asked for when he approved 0.4.0, and what we found while checking it. Nothing changes in how files are read, approved, moved or undone.

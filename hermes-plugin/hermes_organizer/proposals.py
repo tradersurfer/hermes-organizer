@@ -58,12 +58,13 @@ def proposal_hash(file_id: str, proposed_filename: str | None,
     return hashlib.sha256(material.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def build_proposals(results, source: str = "", store: dict | None = None
-                    ) -> dict:
+def build_proposals(results, source: str = "", store: dict | None = None,
+                    look_only: str | None = None) -> dict:
     """One entry per scan result, approvals defaulting to false.
 
     ``store`` names the folder on this computer the files are in; without
-    it they are on Google Drive."""
+    it they are on Google Drive. ``look_only`` is the reason files here can
+    be scanned but never moved; nothing in such a scan can be approved."""
     entries = []
     for r in results:
         proposed = r.proposed_filename
@@ -79,6 +80,8 @@ def build_proposals(results, source: str = "", store: dict | None = None
                 r.metadata.file_id, proposed, r.target_folder_path,
                 r.metadata.original_name, r.metadata.source_folder_ids,
             ),
+            "date_from": r.date_from,
+            "duplicate_of": r.duplicate_of,
             "approved": False,
         })
     return {
@@ -86,14 +89,17 @@ def build_proposals(results, source: str = "", store: dict | None = None
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": source,
         **({"store": store} if store else {}),
+        **({"look_only": look_only} if look_only else {}),
         "proposals": entries,
     }
 
 
 def write_proposals(results, path: str, source: str = "",
-                    store: dict | None = None) -> dict:
+                    store: dict | None = None,
+                    look_only: str | None = None) -> dict:
     """Write the proposals file for a scan. Returns the document."""
-    doc = build_proposals(results, source=source, store=store)
+    doc = build_proposals(results, source=source, store=store,
+                          look_only=look_only)
     write_json(path, doc)
     return doc
 
@@ -104,6 +110,11 @@ def approvable_ids(doc: dict, file_ids) -> set[str]:
     Raises ValueError for an unknown ID or a human-review entry: an
     approval is for an exact proposal, never a guess at one.
     """
+    if doc.get("look_only"):
+        raise ValueError(
+            "Files in this scan can be looked at but not moved: "
+            f"{doc['look_only']}. To move files, scan the folder they "
+            "really live in")
     by_id = {e["file_id"]: e for e in doc["proposals"]}
     wanted = set(file_ids)
     if not wanted:

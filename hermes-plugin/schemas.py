@@ -20,12 +20,14 @@ ORGANIZER_SCAN = {
         "with no credentials the scan runs OCR-only. Leave 'report_path' "
         "and 'proposals_path' out to save both where the Organizer page "
         "shows them; the result says where. If the result has a "
-        "'warning', tell the user."
+        "'warning', tell the user. Scan only the folder the user named, "
+        "never copies of it, and never rename, move or delete their files "
+        "with another tool instead."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "folder": {"type": "string", "description": "A folder on this computer: 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
+            "folder": {"type": "string", "description": "A folder on the computer Hermes runs on (a hosted Hermes cannot open folders on the user's own computer): 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
             "drive_folder_id": {"type": "string", "description": "Drive folder ID to scan (read-only list + download working copies)."},
             "download_dir": {"type": "string", "description": "Folder name inside the Organizer's data folder to keep Drive working copies in (Drive scans only). Left out, they are removed after the scan."},
             "limit": {"type": "integer", "description": "Max files. Drive: default 10. A folder on this computer: all, or the newest this many."},

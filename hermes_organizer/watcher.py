@@ -18,9 +18,14 @@ from datetime import datetime
 
 from . import audit
 from .classifier import classify, clean_text, is_unorganized
-from .execution import resolve_folder
+from .execution import DRIVE_FOLDER_MIME, resolve_folder
 from .indexer import DriveIndexer, list_local_images
-from .naming import deduplicate_filenames, propose_filename, review_proposal
+from .naming import (
+    deduplicate_filenames,
+    document_date,
+    propose_filename,
+    review_proposal,
+)
 from .ocr import (
     SUPPORTED_IMAGE_EXTS,
     LocalOcr,
@@ -204,6 +209,7 @@ def scan_local_folder(
     on_skip=None,
     limit: int | None = None,
     on_left_out=None,
+    on_unsupported=None,
 ) -> list[OrganizerResult]:
     """One-shot scan of a local folder. Returns validated results.
 
@@ -218,9 +224,10 @@ def scan_local_folder(
     ``seen`` (a workspace.SeenFiles) limits the scan to files it has not
     covered; the caller saves it once the results are safely written.
     ``limit`` takes the newest files only; ``on_left_out(count)`` says how
-    many that left for another scan.
+    many that left for another scan. ``on_unsupported(name)`` reports each
+    file of a type that is not read.
     """
-    files = list_local_images(folder)
+    files = list_local_images(folder, on_unsupported)
     if seen is not None:
         files = [f for f in files if seen.is_new(f)]
     if limit is not None and len(files) > limit:
@@ -242,14 +249,15 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
                       vision_mode: str = "auto",
                       folder_id: str | None = None,
                       root_folder_id: str = "root",
-                      on_progress=None, seen=None,
-                      on_skip=None) -> list[OrganizerResult]:
+                      on_progress=None, seen=None, on_skip=None,
+                      on_left_out=None,
+                      on_unsupported=None) -> list[OrganizerResult]:
     """One-shot read-only Drive scan: list images, download working copies,
     classify. Originals are never touched. With ``folder_id`` set, only
     images directly inside that folder are listed; otherwise the
     unorganized sweep (IMG_ / Screenshot / scan_ names) runs.
-    ``vision``, ``vision_mode``, ``on_progress``, ``on_skip`` and ``seen``
-    behave as in scan_local_folder.
+    ``vision``, ``vision_mode``, ``on_progress``, ``on_skip``, ``seen``,
+    ``on_left_out`` and ``on_unsupported`` behave as in scan_local_folder.
 
     Target folders are resolved from ``root_folder_id`` (My Drive by
     default) and listed read-only, so a proposal colliding with a file
@@ -259,13 +267,23 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
     """
     # With ``seen``, the limit applies to new files: capping the listing
     # first would keep returning the same already-covered files.
-    list_limit = None if seen is not None else limit
+    # The same when the caller wants to know how many the limit left out.
+    count_all = seen is not None or (
+        folder_id is not None and on_left_out is not None)
+    list_limit = None if count_all else limit
     if folder_id is not None:
         files = indexer.list_folder_images(folder_id, limit=list_limit)
     else:
         files = indexer.list_unorganized(limit=list_limit)
+    if on_unsupported is not None:
+        files = _report_unsupported(indexer, folder_id, files,
+                                    on_unsupported, audit_log)
     if seen is not None:
-        files = [f for f in files if seen.is_new(f)][:limit]
+        files = [f for f in files if seen.is_new(f)]
+    if len(files) > limit:
+        if on_left_out is not None:
+            on_left_out(len(files) - limit)
+        files = files[:limit]
     used_names: dict[str, str] = {}
     return _scan(
         files,
@@ -275,6 +293,35 @@ def scan_drive_sample(indexer: DriveIndexer, download_dir: str,
         vision=vision, vision_mode=vision_mode, on_progress=on_progress,
         seen=seen, on_skip=on_skip,
     )
+
+
+def _report_unsupported(indexer, folder_id: str | None, files: list,
+                        on_unsupported, audit_log: str | None) -> list:
+    """Name the Drive files a scan does not read; return the ones it does.
+
+    Drive lists some pictures this tool cannot open (AVIF, HEIC, GIF), and
+    leaves everything that is not a picture out of the listing.
+    """
+    readable = []
+    for f in files:
+        if os.path.splitext(f.name)[1].lower() in SUPPORTED_IMAGE_EXTS:
+            readable.append(f)
+        else:
+            on_unsupported(f.name)
+    if folder_id is not None:
+        listed = {f.file_id for f in files}
+        try:
+            children = indexer.list_children(folder_id)
+        except Exception as exc:  # noqa: BLE001 - counting must not kill the scan
+            if audit_log:
+                audit.log_skip(audit_log, "", folder_id,
+                               f"folder-list-error: {_short_reason(exc)}")
+            return readable
+        for child in children:
+            if (child["id"] not in listed
+                    and child.get("mimeType") != DRIVE_FOLDER_MIME):
+                on_unsupported(child["name"])
+    return readable
 
 
 def _short_reason(exc: Exception) -> str:
@@ -384,6 +431,7 @@ def _build_result(f, text: str, engine: str,
     )
     if classification.subcategory == "Requires_Human_Review":
         proposed, folder = review_proposal(f.name)
+        date_from = None
     else:
         mtime = None
         if f.modified_time:
@@ -394,11 +442,13 @@ def _build_result(f, text: str, engine: str,
             except ValueError:
                 mtime = None
         proposed, folder = propose_filename(f.name, classification.subcategory, cleaned, mtime)
+        date_from = "text" if document_date(cleaned) else "file"
     return OrganizerResult(
         metadata=meta, extracted_text=cleaned, ocr_engine=engine,
         visual_classification=classification,
         proposed_filename=proposed, target_folder_path=folder,
-        duplicate_of=duplicate_of, vision_used=vision_used, action="propose",
+        date_from=date_from, duplicate_of=duplicate_of,
+        vision_used=vision_used, action="propose",
     )
 
 

@@ -210,7 +210,14 @@ def _results_summary(results) -> dict:
     }
 
 
-def _scan_warning(summary: dict, skipped: list[dict]) -> str | None:
+# How many names of unread files the agent and the page get. The scan report
+# keeps them all.
+_NAMES_SHOWN = 20
+
+
+def _scan_warning(summary: dict, skipped: list[dict],
+                  not_read: list[str] = (), left_out: int = 0,
+                  reads: str = "") -> str | None:
     """Plain words for a scan that did less than it was asked to."""
     limited = summary["vision_skipped_daily_limit"]
     errors = summary["vision_skipped_errors"]
@@ -219,6 +226,14 @@ def _scan_warning(summary: dict, skipped: list[dict]) -> str | None:
         reasons = sorted({s["reason"] for s in skipped})
         parts.append(f"{len(skipped)} file(s) could not be read and are not "
                      f"in the results: {'; '.join(reasons[:3])}.")
+    if not_read:
+        names = ", ".join(_shown(n) for n in not_read[:3])
+        more = f" and {len(not_read) - 3} more" if len(not_read) > 3 else ""
+        parts.append(f"{len(not_read)} file(s) were not looked at, because "
+                     f"this scan reads only {reads}: {names}{more}.")
+    if left_out:
+        parts.append(f"{left_out} more file(s) were left for another scan, "
+                     "because this one had a limit.")
     if limited:
         parts.append(
             f"The vision provider's free daily allowance ran out: {limited} "
@@ -438,6 +453,15 @@ def organizer_scan(args, **kwargs) -> str:
         if folder:
             said, folder = folder, workspace.named_folder(folder)
             local_drive.refuse_in_demo()
+            if workspace.on_another_computer(said):
+                return _err(
+                    f"{said!r} is a folder on a Windows computer, and this "
+                    "Hermes runs on another machine, so it cannot open it. "
+                    "Tell the user that and ask what they want. They can "
+                    "ask a Hermes that runs on that computer, or name a "
+                    "Google Drive folder. Do not pick a folder with the "
+                    "same name yourself, and do not copy files here to "
+                    "scan them.")
             if not os.path.isdir(folder):
                 return _err(
                     f"There is no folder {said!r}. Name Downloads, Desktop, "
@@ -481,12 +505,15 @@ def organizer_scan(args, **kwargs) -> str:
 
         skipped: list[dict] = []
         left_out: list[int] = []
+        not_read: list[str] = []
 
         def skip(name, reason):
             skipped.append({"name": name, "reason": reason})
 
         shared = {"vision": vision, "vision_mode": vision_mode,
-                  "on_progress": progress, "seen": seen, "on_skip": skip}
+                  "on_progress": progress, "seen": seen, "on_skip": skip,
+                  "on_left_out": left_out.append,
+                  "on_unsupported": not_read.append}
         audit_log = _path(parsed, "audit_log")
         store = look_only = None
         if drive_folder_id:
@@ -509,13 +536,17 @@ def organizer_scan(args, **kwargs) -> str:
         else:
             limit = parsed.get("limit")
             results = scan_local_folder(
-                folder, audit_log, on_left_out=left_out.append,
+                folder, audit_log,
                 limit=int(limit) if limit is not None else None, **shared)
             results, store, look_only = local_drive.register(folder, results)
             source = f"local folder {folder}"
 
-        summary = {**_results_summary(results), "files_skipped": len(skipped)}
-        warning = _scan_warning(summary, skipped)
+        summary = {**_results_summary(results), "files_skipped": len(skipped),
+                   "files_not_read": len(not_read)}
+        warning = _scan_warning(
+            summary, skipped, not_read, sum(left_out),
+            "PNG, JPG and WebP pictures" if drive_folder_id
+            else "PNG, JPG and WebP pictures and PDFs")
         if skipped and not results:
             # Every file failed: that is a broken setup, not an empty folder.
             activity.fail(warning)
@@ -531,12 +562,15 @@ def organizer_scan(args, **kwargs) -> str:
                 "action": "propose-only (read-only scan)",
                 "vision_mode": vision_mode,
                 **({"store": store} if store else {}),
+                **({"look_only": look_only} if look_only else {}),
                 **summary,
+                "not_read": not_read,
+                "not_scanned": sum(left_out),
                 "results": [r.model_dump() for r in results],
             })
         if proposals_path:
             write_proposals(results, proposals_path, source=source,
-                            store=store)
+                            store=store, look_only=look_only)
         if seen is not None:
             seen.save()
         activity.finish(warning)
@@ -545,6 +579,7 @@ def organizer_scan(args, **kwargs) -> str:
             "warning": warning, "skipped": skipped,
             "report_path": report_path, "proposals_path": proposals_path,
             **({"not_scanned": left_out[0]} if left_out else {}),
+            **({"not_read": not_read[:_NAMES_SHOWN]} if not_read else {}),
             **({"look_only": f"Files in this folder can be scanned but not "
                              f"moved: {look_only}."} if look_only else {}),
             **summary,
@@ -553,6 +588,12 @@ def organizer_scan(args, **kwargs) -> str:
     except Exception as exc:  # noqa: BLE001 - handlers never raise
         if activity is not None:
             activity.fail(f"Scan stopped: {exc}")
+        if _CORE and isinstance(exc, drive_channel.DriveAuthError):
+            return _err(f"organizer_scan failed: {exc}", what_now=(
+                "Tell the user Google Drive is not signed in for the "
+                "Organizer, and stop. Do not download the files with "
+                "another tool to scan them here: the names would be for "
+                "the copies, and the copies cannot be moved."))
         return _err(f"organizer_scan failed: {exc}")
 
 
@@ -578,7 +619,8 @@ def organizer_propose(args, **kwargs) -> str:
                    for r in payload.get("results", [])]
         doc = write_proposals(results, proposals_path,
                               source=payload.get("source", ""),
-                              store=payload.get("store"))
+                              store=payload.get("store"),
+                              look_only=payload.get("look_only"))
         return _ok({
             "proposals_path": proposals_path,
             "entries": len(doc["proposals"]),

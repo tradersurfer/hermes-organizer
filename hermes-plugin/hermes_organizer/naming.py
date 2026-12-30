@@ -117,8 +117,14 @@ def _to_date(pattern: int, m: re.Match) -> datetime | None:
 
 
 def extract_date(text: str, fallback: datetime | None = None) -> datetime:
-    """The document's own date: the first one not labelled as a birth or
-    expiry date, else ``fallback`` (the file's modified time), else today.
+    """The document's own date, else ``fallback`` (the file's modified
+    time), else today."""
+    return document_date(text) or fallback or datetime.now()
+
+
+def document_date(text: str) -> datetime | None:
+    """The first date in the text not labelled as a birth or expiry date,
+    or None.
 
     A label belongs to the date it introduces: "DOB 01/15/1990 Issued
     03/02/2026" is dated 2026. A label right after a date counts too,
@@ -149,7 +155,7 @@ def extract_date(text: str, fallback: datetime | None = None) -> datetime:
         date = _to_date(idx, m)
         if date is not None:
             return date
-    return fallback or datetime.now()
+    return None
 
 
 # Words that describe what a file *shows* — garment, print, colour,
