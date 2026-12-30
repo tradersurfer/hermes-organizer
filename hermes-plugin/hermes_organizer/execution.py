@@ -454,8 +454,8 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
         if _is_local_path(file_id):
             result["refused"].append(
                 f"{entry['original_name']!r}: this came from a folder scan "
-                "that can only be looked at. Scan the folder again to be "
-                "able to move it"
+                "that can only be looked at. To move files, scan the folder "
+                "they really live in"
             )
             continue
         try:

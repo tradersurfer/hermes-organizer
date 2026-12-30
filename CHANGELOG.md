@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+From a real test run on Hermes Cloud on 2026-12-29.
+
+### What files are called and where they go
+
+- **A picture that is only about crypto is no longer filed as a Crypto Transaction.** It takes a real one: a filled order, a transaction ID, "you sent 0.01 BTC", or two lines of a receipt such as a fee and a status. News, charts and memes go to human review, with the reason. The 0.60 threshold is unchanged.
+- **A file with a clear name keeps it** and gets only a folder. Names from cameras, phones and apps (`IMG_0042`, `Screenshot 2026-11-11`, `image (3)`, random IDs), and names that only say the kind of document (`receipt.png`), still get a new one.
+- **Files from a Google Drive folder stay inside it.** The new folders used to be made at the top of My Drive. The approval prompt and the preview say where they go. `root_folder_id` (or `--root`) still picks another place, and `root` is the top of My Drive. Proposals from an older version still go to My Drive.
+- An approval no longer matches if the proposals now name another Drive folder.
+- Fixed: "nda", "w2" and "deed" in a file name counted inside ordinary words, so "Monday" and "standard" pointed to Contract.
+
+### What a scan tells you
+
+- **A scan says what it did not look at.** Files of a type it does not read (AVIF, video, code) are counted and named. Before, they were dropped without a word.
+- **A Drive scan says when its limit left files out.** It takes 10 unless told otherwise, and used to stop there silently.
+- **A look-only scan cannot be approved.** The page shows why instead of tick boxes that lead to a refusal, and no longer calls the place Drive.
+- **A Windows path on a hosted Hermes gets a real answer:** the folder is on another computer. It used to say "give a full path" to someone who just had.
+- **The agent is told, in the skills and the tool itself,** to scan the folder the user named, not a look-alike or copies, and never to rename, move or delete with another tool.
+- **When Drive is not signed in for the Organizer,** the agent now explains that Hermes's own Drive connector is a separate sign-in, gives the user the two ways on, and is told not to look for another key or token.
+- **The agent is told to stay with the Organizer's tools:** not to read the plugin's code, Hermes's data folder or its sign-in files.
+- The page says when the date in a new name is only when the file was saved, and when a file has the same contents as another.
+
 ## 0.4.1
 
 A small release: the one thing Teknium asked for when he approved 0.4.0, and what we found while checking it. Nothing changes in how files are read, approved, moved or undone.

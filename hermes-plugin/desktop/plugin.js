@@ -194,10 +194,15 @@ function ActivityBar(props) {
 function FileRow(props) {
   const f = props.file
   const badge = STATUS_BADGE[f.status]
-  const details = [f.subcategory, confidencePct(f.confidence)].filter(Boolean).join(' · ')
+  const kept = f.proposed_filename === f.original_name
+  const details = [
+    f.subcategory, confidencePct(f.confidence),
+    f.date_from === 'file' ? (kept ? 'year' : 'date') + ' is when the file was saved' : '',
+  ].filter(Boolean).join(' · ')
+  const same = f.duplicate_of ? jsx(Text, { key: 'same', dim: true, size: 11, children: 'Same contents as ' + f.duplicate_of }) : null
   const body = f.proposed_filename
     ? [
-        jsx(Text, { key: 'from', dim: true, size: 11, children: f.original_name }),
+        jsx(Text, { key: 'from', dim: true, size: 11, children: kept ? 'Keeps its name' : f.original_name }),
         jsx(Text, { key: 'to', strong: true, title: f.proposed_filename, children: wrappable(f.proposed_filename) }),
         jsx(Text, { key: 'where', dim: true, size: 11, children: folderLabel(f.target_folder_path) }),
         jsxs('div', {
@@ -208,10 +213,12 @@ function FileRow(props) {
             jsx(Text, { dim: true, size: 11, children: details }),
           ],
         }),
+        same,
       ]
     : [
         jsx(Text, { key: 'name', children: f.original_name }),
-        jsx(Text, { key: 'why', dim: true, size: 11, children: confidencePct(f.confidence) + ', below the 60% needed to suggest a name' }),
+        jsx(Text, { key: 'why', dim: true, size: 11, children: f.held_back || confidencePct(f.confidence) + ', below the 60% needed to suggest a folder' }),
+        same,
       ]
   return jsxs(props.onToggle ? 'label' : 'div', {
     style: {
@@ -229,6 +236,12 @@ function FileRow(props) {
       jsx('div', { style: { minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 1 }, children: body }),
     ],
   })
+}
+
+// "moved" when every file keeps its name.
+function changeWords(steps) {
+  return steps.every((s) => s.proposed_filename === s.original_name)
+    ? { done: 'moved', act: 'Move ' } : { done: 'renamed and moved', act: 'Rename and move ' }
 }
 
 // What a confirmed click will do, spelled out, then the click itself.
@@ -257,8 +270,9 @@ function PlanCard(props) {
   }
   return jsxs(Box, {
     children: [
-      jsx(Text, { strong: true, children: 'Preview: ' + plural(steps.length, 'file') + ' will be renamed and moved' }),
+      jsx(Text, { strong: true, children: 'Preview: ' + plural(steps.length, 'file') + ' will be ' + changeWords(steps).done }),
       plan.place === 'computer' ? jsx(Text, { size: 11, style: { overflowWrap: 'anywhere' }, children: 'Real files, inside ' + plan.folder }) : null,
+      plan.inside ? jsx(Text, { size: 11, children: 'In Google Drive, ' + (plan.inside === 'scanned folder' ? 'inside the folder you scanned' : 'inside ' + plan.inside) }) : null,
       ...steps.map((s) => jsxs('div', {
         children: [
           jsx(Text, { dim: true, size: 11, children: s.original_name }),
@@ -271,7 +285,7 @@ function PlanCard(props) {
         children: [
           props.confirming
             ? jsx(Button, { size: 'sm', loading: busy, onClick: props.onConfirm, children: 'Yes, change ' + plural(steps.length, 'file') + ' in ' + placeName(plan.place) })
-            : jsx(Button, { size: 'sm', disabled: busy, onClick: props.onAsk, children: 'Rename and move ' + plural(steps.length, 'file') }),
+            : jsx(Button, { size: 'sm', disabled: busy, onClick: props.onAsk, children: changeWords(steps).act + plural(steps.length, 'file') }),
           jsx(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: props.onCancel, children: 'Not now' }),
         ],
       }),
@@ -356,7 +370,7 @@ function OrganizerPage(props) {
 
   const rows = useMemo(() => (board && board.rows) || [], [board])
   const selectable = useMemo(
-    () => rows.filter((r) => r.status === 'proposed' || r.status === 'restored'), [rows])
+    () => (board && board.look_only ? [] : rows.filter((r) => r.status === 'proposed' || r.status === 'restored')), [board, rows])
   const picked = selectable.filter((r) => checked[r.file_id]).map((r) => r.file_id)
 
   // One place for every backend call: busy state, errors, refresh.
@@ -400,7 +414,7 @@ function OrganizerPage(props) {
     const changed = (out.executed || []).length
     const wrong = (out.verification || []).filter((v) => !v.ok)
     if (out.status === 'success') {
-      setNotice({ text: plural(changed, 'file') + ' renamed, moved and checked in ' + placeName(out.place) + '.' })
+      setNotice({ text: plural(changed, 'file') + ' moved and checked in ' + placeName(out.place) + '.' })
       host.notify({ kind: 'info', message: 'Organizer: ' + plural(changed, 'file') + ' organized.' })
       return
     }
@@ -499,10 +513,11 @@ function OrganizerPage(props) {
   const groups = GROUPS.map((g) => {
     const items = rows.filter((r) => g.statuses.includes(r.status))
     if (!items.length) return null
-    const canPick = g.key === 'waiting'
+    const canPick = g.key === 'waiting' && !board.look_only
+    const title = g.key === 'waiting' && board.look_only ? 'Suggested names' : g.title
     return jsxs('section', {
       children: [
-        jsx(Text, { strong: true, style: { paddingBottom: 4 }, children: g.title + ' (' + items.length + ')' }),
+        jsx(Text, { strong: true, style: { paddingBottom: 4 }, children: title + ' (' + items.length + ')' }),
         ...items.map((f) => jsx(FileRow, {
           file: f,
           checked: Boolean(checked[f.file_id]),
@@ -539,7 +554,7 @@ function OrganizerPage(props) {
     file ? jsxs('div', {
       style: { display: 'flex', gap: 6 },
       children: [
-        jsx(Tile, { value: waitingCount, label: 'need your OK' }),
+        jsx(Tile, { value: waitingCount, label: board.look_only ? 'suggested' : 'need your OK' }),
         jsx(Tile, { value: counts.approved, label: 'approved' }),
         jsx(Tile, { value: doneCount, label: 'done' }),
         jsx(Tile, { value: counts.review + counts.mismatch, label: 'need a look' }),
@@ -576,6 +591,10 @@ function OrganizerPage(props) {
         }),
       ],
     }, 'open') : null,
+
+    board.look_only ? jsx(Box, {
+      children: jsx(Text, { children: 'These files can be looked at but not moved: ' + board.look_only + '. To move files, scan the folder they really live in.' }),
+    }, 'look-only') : null,
 
     selectable.length && !run ? jsxs('div', {
       style: { display: 'flex', flexDirection: 'column', gap: 4 },
@@ -662,7 +681,7 @@ function announceScans(ctx) {
     const file = latest ? latest.file : null
     const isNew = known !== undefined && file && file !== known
     known = file
-    if (!isNew || pagesOpen || !latest.summary || !latest.summary.actionable) return
+    if (!isNew || pagesOpen || !latest.summary || !latest.summary.actionable || latest.summary.look_only) return
     host.notify({
       kind: 'info',
       message: 'Organizer: ' + plural(latest.summary.actionable, 'new name') + ' waiting for your OK.',

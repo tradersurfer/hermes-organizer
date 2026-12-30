@@ -171,6 +171,15 @@ def named_folder(said: str) -> str:
     return os.path.abspath(os.path.expanduser(said))
 
 
+_WINDOWS_PATH = re.compile(r"\s*(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def on_another_computer(said: str) -> bool:
+    """True for a Windows path when Hermes does not run on Windows: the
+    folder is on the user's computer and Hermes is somewhere else."""
+    return os.name != "nt" and _WINDOWS_PATH.match(said) is not None
+
+
 def stamp() -> str:
     """Sortable timestamp for generated file names."""
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:-3]

@@ -24,7 +24,11 @@ Rules:
 - extracted_text: transcribe visible text faithfully (max 2000 chars).
 - confidence: 0.0-1.0. Strong, unambiguous evidence scores >= 0.80. A single
   weak cue scores < 0.60 and must go to Requires_Human_Review.
-- proposed_filename: YYYY-MM-DD_<Subcategory>_<Topic>.<ext> using a date
+- Crypto Transaction: only when the file shows a real transaction (an order
+  that was filled, a receipt, a transaction ID). News, price charts and other
+  pictures about crypto go to Requires_Human_Review.
+- proposed_filename: the original name when it already says what the file is.
+  Otherwise YYYY-MM-DD_<Subcategory>_<Topic>.<ext> using a date
   visible in the file (else null). Never invent a vendor or date.
 - target_folder_path: the taxonomy folder for the subcategory, with the file's
   year, e.g. /Finance/Receipts/2026/. Requires_Human_Review -> /Requires_Human_Review/.

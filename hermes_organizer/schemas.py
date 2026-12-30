@@ -19,6 +19,10 @@ class VisualClassification(BaseModel):
         default=None,
         description="Top-scoring subcategory when confidence < 0.60 (review); None when classified or when nothing scored",
     )
+    held_back: str | None = Field(
+        default=None,
+        description="Why a strong keyword match still went to review; None otherwise",
+    )
 
 
 class FileMetadata(BaseModel):
@@ -41,10 +45,14 @@ class OrganizerResult(BaseModel):
     ocr_engine: str = Field(default="rapidocr-local", description="Which OCR engine produced the text")
     visual_classification: VisualClassification
     proposed_filename: str | None = Field(
-        default=None, description="None when confidence < 0.60 (human review)"
+        default=None, description="The original name when that is already clear; None when confidence < 0.60 (human review)"
     )
     target_folder_path: str = Field(description="e.g. /Finance/Receipts/2026/")
     target_folder_id: str | None = Field(default=None, description="Resolved later, when writes are enabled")
+    date_from: str | None = Field(
+        default=None,
+        description="Where the date in the new name and the folder's year came from: 'text' (read in the file) or 'file' (when the file was saved); None for human review",
+    )
     duplicate_of: str | None = Field(
         default=None,
         description="Original name of the first file with identical content, if this is a duplicate (flag only — never deleted or skipped)",

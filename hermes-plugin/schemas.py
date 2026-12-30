@@ -13,19 +13,21 @@ ORGANIZER_SCAN = {
         "messy files: screenshots, photos, receipts, scans, PDFs in "
         "Downloads or another folder, or in Google Drive. Typed or "
         "spoken, plain words are enough. Scans the folder and proposes "
-        "renames: OCR/vision-classify each image and propose a new "
-        "filename and taxonomy folder. READ-ONLY — nothing is renamed, "
+        "changes: OCR/vision-classify each image and propose a taxonomy "
+        "folder, and a new filename when the old one is not clear. READ-ONLY — nothing is renamed, "
         "moved, or deleted. Use 'folder' for a local path or "
         "'drive_folder_id' for Drive. Vision is a second opinion only; "
         "with no credentials the scan runs OCR-only. Leave 'report_path' "
         "and 'proposals_path' out to save both where the Organizer page "
         "shows them; the result says where. If the result has a "
-        "'warning', tell the user."
+        "'warning', tell the user. Scan only the folder the user named, "
+        "never copies of it, and never rename, move or delete their files "
+        "with another tool instead."
     ),
     "parameters": {
         "type": "object",
         "properties": {
-            "folder": {"type": "string", "description": "A folder on this computer: 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
+            "folder": {"type": "string", "description": "A folder on the computer Hermes runs on (a hosted Hermes cannot open folders on the user's own computer): 'Downloads', 'Desktop', 'Documents', 'Pictures', or a full path."},
             "drive_folder_id": {"type": "string", "description": "Drive folder ID to scan (read-only list + download working copies)."},
             "download_dir": {"type": "string", "description": "Folder name inside the Organizer's data folder to keep Drive working copies in (Drive scans only). Left out, they are removed after the scan."},
             "limit": {"type": "integer", "description": "Max files. Drive: default 10. A folder on this computer: all, or the newest this many."},
@@ -103,7 +105,7 @@ ORGANIZER_EXECUTE = {
             "approvals_path": {"type": "string", "description": "Approvals file path."},
             "log_path": {"type": "string", "description": "Execution log path (default: the log for this place in the Organizer data folder)."},
             "execute": {"type": "boolean", "description": "False (default) = dry-run only. True = perform the renames + moves for real, after the user's approval."},
-            "root_folder_id": {"type": "string", "description": "Drive folder ID the target paths resolve from (default 'root')."},
+            "root_folder_id": {"type": "string", "description": "Only when the user names another place: the Drive folder ID to make the new folders in, or 'root' for the top of My Drive. Left out, they go inside the folder that was scanned."},
         },
         "required": ["proposals_path", "approvals_path"],
     },
