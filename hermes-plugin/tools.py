@@ -68,7 +68,8 @@ try:
             write_proposals)
         from hermes_organizer.report import (  # noqa: E402
             build_image_lookup, render_html)
-        from hermes_organizer.schemas import OrganizerResult  # noqa: E402
+        from hermes_organizer.schemas import (  # noqa: E402
+            OrganizerResult, durable_result)
         from hermes_organizer.watcher import (  # noqa: E402
             scan_drive_sample, scan_local_folder)
     else:
@@ -84,7 +85,7 @@ try:
             match_approvals, root_for, subset_proposals,
             write_proposals)
         from .hermes_organizer.report import build_image_lookup, render_html
-        from .hermes_organizer.schemas import OrganizerResult
+        from .hermes_organizer.schemas import OrganizerResult, durable_result
         from .hermes_organizer.watcher import (
             scan_drive_sample, scan_local_folder)
 
@@ -247,8 +248,8 @@ def _scan_warning(summary: dict, skipped: list[dict],
     if not_read:
         names = ", ".join(_shown(n) for n in not_read[:3])
         more = f" and {len(not_read) - 3} more" if len(not_read) > 3 else ""
-        parts.append(f"{len(not_read)} file(s) were not looked at, because "
-                     f"this scan reads only {reads}: {names}{more}.")
+        parts.append(f"{len(not_read)} file(s) were not looked at: "
+                     f"{names}{more}.")
     if left_out:
         parts.append(f"{left_out} more file(s) were left for another scan, "
                      "because this one had a limit.")
@@ -495,6 +496,11 @@ def organizer_scan(args, **kwargs) -> str:
                     "Documents or Pictures, or give a full path. If the user "
                     "spoke, it may be misheard ('dry' for 'Drive'): ask "
                     "which folder they mean.")
+            private = workspace.private_scan_reason(folder, _PLUGIN_DIR)
+            if private:
+                return _err(
+                    f"{said!r} cannot be scanned: {private}. Scan the "
+                    "folder the user named, such as Downloads.")
         vision_mode = parsed.get("vision", "auto")
         if vision_mode not in ("off", "auto", "always"):
             return _err("vision must be 'off', 'auto', or 'always'.")
@@ -597,11 +603,13 @@ def organizer_scan(args, **kwargs) -> str:
                 **summary,
                 "not_read": not_read,
                 "not_scanned": sum(left_out),
-                "results": [r.model_dump() for r in results],
+                "results": [durable_result(r) for r in results],
             })
         if proposals_path:
             write_proposals(results, proposals_path, source=source,
-                            store=store, look_only=look_only, **root)
+                            store=store, look_only=look_only,
+                            not_read=not_read, not_scanned=sum(left_out) or None,
+                            **root)
         if seen is not None:
             seen.save()
         activity.finish(warning)
@@ -624,15 +632,16 @@ def organizer_scan(args, **kwargs) -> str:
                 "Tell the user Google Drive is not signed in for the "
                 "Organizer, and stop. If Drive is already connected in "
                 "Hermes, say that this is a separate sign-in: Hermes keeps "
-                "one per plugin, and the Organizer cannot use the "
-                "connector's. Two ways on, for them to choose: set up the "
-                "Organizer's own Drive sign-in (its README, 'Connect Google "
-                "Drive'; a few steps in Google Cloud, then one command in "
-                "their terminal), or name a folder on the computer Hermes "
-                "runs on, which needs no sign-in. Do not look for another "
-                "sign-in, key or token to use. Do not download the files with "
-                "another tool to scan them here: the names would be for "
-                "the copies, and the copies cannot be moved."))
+                "one grant per plugin, and the Organizer cannot reuse the "
+                "connector's. The one-sign-in path is: put the Organizer's "
+                "Google client in Hermes, then run `hermes auth add "
+                "hermes-organizer:google-drive` once. After that, Drive "
+                "scans use that grant and do not ask again. If they would "
+                "rather not set Drive up, name a folder on the computer "
+                "Hermes runs on, which needs no sign-in. Do not look for "
+                "another sign-in, key or token to use. Do not download the "
+                "files with another tool to scan them here: the names would "
+                "be for the copies, and the copies cannot be moved."))
         return _err(f"organizer_scan failed: {exc}")
 
 
@@ -660,7 +669,9 @@ def organizer_propose(args, **kwargs) -> str:
                               source=payload.get("source", ""),
                               store=payload.get("store"),
                               look_only=payload.get("look_only"),
-                              drive_root=payload.get("drive_root"))
+                              drive_root=payload.get("drive_root"),
+                              not_read=payload.get("not_read"),
+                              not_scanned=payload.get("not_scanned"))
         return _ok({
             "proposals_path": proposals_path,
             "entries": len(doc["proposals"]),
@@ -927,6 +938,12 @@ def organizer_report(args, **kwargs) -> str:
         image_dirs = parsed.get("image_dir") or parsed.get("image_dirs") or []
         if isinstance(image_dirs, str):
             image_dirs = [image_dirs]
+        for image_dir in image_dirs:
+            private = workspace.private_scan_reason(image_dir, _PLUGIN_DIR)
+            if private:
+                return _err(
+                    f"organizer_report refused: {image_dir!r} cannot be "
+                    f"read for pictures: {private}.")
         reports = []
         for path in scan_reports:
             with open(workspace.resolve(path), encoding="utf-8") as fh:

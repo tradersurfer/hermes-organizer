@@ -416,15 +416,21 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
     execute() re-checks that state before each write.
     """
     approved, problems = match_approvals(proposals_doc, approvals_doc)
-    skipped = [
-        {
-            "file_id": e["file_id"],
-            "original_name": e["original_name"],
-            "reason": "human review — no proposal to execute",
-        }
-        for e in proposals_doc["proposals"]
-        if e.get("proposed_filename") is None
-    ]
+    approved_ids = {e["file_id"] for e in approved}
+    skipped = []
+    for e in proposals_doc["proposals"]:
+        if e.get("proposed_filename") is None:
+            skipped.append({
+                "file_id": e["file_id"],
+                "original_name": e["original_name"],
+                "reason": "human review — no proposal to execute",
+            })
+        elif e["file_id"] not in approved_ids:
+            skipped.append({
+                "file_id": e["file_id"],
+                "original_name": e["original_name"],
+                "reason": "not approved",
+            })
     result: dict = {
         "refused": list(problems),
         "steps": [],
@@ -802,10 +808,6 @@ def rollback(log_path: str, drive: DriveWriter, *,
         "log_path": log_path,
     }
     if not execute:
-        report["refused"].append(
-            "Rollback is a dry-run unless execute=True with --execute. "
-            "Nothing was restored."
-        )
         report["would_restore"] = [
             {
                 "file_id": r["file_id"],

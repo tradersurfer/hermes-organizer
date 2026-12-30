@@ -88,7 +88,7 @@ def test_the_gates_hold_over_mcp(client):
     refused = client.tool("organizer_execute", {
         "proposals_path": scan["proposals_path"],
         "approvals_path": scan["proposals_path"], "execute": True})
-    assert "not approved" in refused["error"]
+    assert "nothing approved" in refused["error"]
     assert _drive(client) == before
     file_id = scan["results"][0]["metadata"]["file_id"]
     ok = client.tool("organizer_approve", {

@@ -320,8 +320,11 @@ def _report_unsupported(indexer, folder_id: str | None, files: list,
                                f"folder-list-error: {_short_reason(exc)}")
             return readable
         for child in children:
-            if (child["id"] not in listed
-                    and child.get("mimeType") != DRIVE_FOLDER_MIME):
+            if child["id"] in listed:
+                continue
+            if child.get("mimeType") == DRIVE_FOLDER_MIME:
+                on_unsupported(f"{child['name']}/ (subfolder)")
+            else:
                 on_unsupported(child["name"])
     return readable
 

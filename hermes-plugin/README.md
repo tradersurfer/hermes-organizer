@@ -59,7 +59,7 @@ In chat, Hermes shows you the plan and asks before anything moves: every real ru
 
 Hermes does the signing in. The plugin never sees your token.
 
-**Already connected Drive in Hermes?** This is a second, separate sign-in. Hermes keeps one per plugin, and this plugin cannot use the Drive connector's. If you would rather not set it up, scan a folder on your computer: that needs no sign-in at all.
+**Already connected Drive in Hermes?** That connector is a different sign-in. Hermes keeps one grant per plugin, and the Organizer cannot reuse the connector's. The Organizer has one sign-in of its own: after the Google client is in place, run `hermes auth add hermes-organizer:google-drive` once. Later Drive scans use that grant and do not ask again. If you would rather not set Drive up, scan a folder on your computer: that needs no sign-in at all.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, enable the **Google Drive API**, and create an OAuth client of type **Desktop app**. Add yourself as a test user on the consent screen. While the consent screen is in "Testing", Google ends the sign-in after 7 days; publish it to "In production" to stay signed in.
 2. Put the client in your Hermes `.env`:

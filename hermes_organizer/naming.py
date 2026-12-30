@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from datetime import datetime
 
 from .taxonomy import REVIEW_FOLDER, RULES
@@ -32,6 +33,11 @@ _DATE_PATTERNS = [
     re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})"),  # 10/12/2026
     re.compile(
         r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4})",
+        re.IGNORECASE,
+    ),
+    # "October 2026" / "Oct 2026": the first of that month, when no day is given.
+    re.compile(
+        r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b",
         re.IGNORECASE,
     ),
 ]
@@ -109,9 +115,12 @@ def _to_date(pattern: int, m: re.Match) -> datetime | None:
             first, second, year = int(m[1]), int(m[2]), int(m[3])
             month, day = (second, first) if first > 12 else (first, second)
             found = datetime(year, month, day)
-        else:  # "Oct 12, 2026"
+        elif pattern == 2:  # "Oct 12, 2026"
             month = _MONTHS[m[1].lower()[:3]]
             found = datetime(int(m[3]), month, int(m[2]))
+        else:  # "October 2026"
+            month = _MONTHS[m[1].lower()[:3]]
+            found = datetime(int(m[2]), month, 1)
     except ValueError:
         return None
     # A misread digit gives years like 1026 or 9026. A document is not
@@ -137,7 +146,19 @@ def document_date(text: str) -> datetime | None:
     for idx, pattern in enumerate(_DATE_PATTERNS):
         for m in pattern.finditer(text):
             found.append((m.start(), m.end(), idx, m))
-    found.sort(key=lambda c: c[0])
+    found.sort(key=lambda c: (c[0], c[2]))
+    # "October 12, 2026" also matches "October 2026" a few characters later
+    # if we are not careful; drop a month-year hit that sits inside a
+    # fuller date already found.
+    kept: list[tuple[int, int, int, re.Match]] = []
+    for item in found:
+        start, end, idx, _m = item
+        if idx == 3 and any(
+                other[2] < 3 and other[0] <= start < other[1]
+                for other in found):
+            continue
+        kept.append(item)
+    found = kept
     spent = 0  # text up to here belongs to an earlier date
     for i, (start, end, idx, m) in enumerate(found):
         before = text[max(spent, start - _LABEL_WINDOW, 0):start]
@@ -430,10 +451,16 @@ def deduplicate_filenames(
     executor's target-name-free check never has to refuse it. Without
     ``existing`` only collisions *within* the scan are deduped.
     """
+    def key(folder: str, filename: str) -> tuple[str, str]:
+        # Same key the local executor uses: A.png and a.png are one name
+        # on Windows and macOS, so a case-only clash gets _2 at scan time
+        # instead of freezing the whole run.
+        return (folder, unicodedata.normalize("NFC", filename).casefold())
+
     seen: set[tuple[str, str]] = set()
     for filename, folder in existing or []:
         if filename is not None:
-            seen.add((folder, filename))
+            seen.add(key(folder, filename))
     out: list[tuple[str | None, str]] = []
     for filename, folder in pairs:
         if filename is None:
@@ -442,10 +469,10 @@ def deduplicate_filenames(
         stem, dot, ext = filename.rpartition(".")
         candidate = filename
         n = 2
-        while (folder, candidate) in seen:
+        while key(folder, candidate) in seen:
             candidate = f"{stem}_{n}.{ext}" if dot else f"{filename}_{n}"
             n += 1
-        seen.add((folder, candidate))
+        seen.add(key(folder, candidate))
         out.append((candidate, folder))
     return out
 

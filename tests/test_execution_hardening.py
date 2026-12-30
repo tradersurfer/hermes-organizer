@@ -272,8 +272,10 @@ def test_subset_keeps_hashes_and_runs_alone(monkeypatch, log):
     assert batch["proposals"] == [doc["proposals"][1]]
     approvals = build_approvals(batch, ["file-2"], recorded_by="test")
     assert match_approvals(batch, approvals)[1] == []
-    # The whole scan still refuses: one file in it has no approval.
-    assert match_approvals(doc, approvals)[1]
+    # The whole scan can still run: the unapproved file is skipped.
+    approved, problems = match_approvals(doc, approvals)
+    assert problems == []
+    assert [e["file_id"] for e in approved] == ["file-2"]
     ex.execute(batch, approvals, ex.DriveWriter(), str(log), execute=True,
                write_token=token_for(batch))
     assert fake.state[FILE_ID]["name"] == ORIGINAL_NAME

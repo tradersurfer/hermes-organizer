@@ -19,7 +19,7 @@ import mimetypes
 import os
 
 MAX_THUMBNAIL_BYTES = 1_000_000
-OCR_EXCERPT_CHARS = 300
+OCR_EXCERPT_CHARS = 160
 
 _CSS = """
 body { font-family: system-ui, -apple-system, sans-serif; background: #0f1115;

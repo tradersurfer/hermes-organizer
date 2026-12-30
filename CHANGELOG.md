@@ -22,6 +22,30 @@ From a real test run on Hermes Cloud on 2026-12-29.
 - **When Drive is not signed in for the Organizer,** the agent now explains that Hermes's own Drive connector is a separate sign-in, gives the user the two ways on, and is told not to look for another key or token.
 - **The agent is told to stay with the Organizer's tools:** not to read the plugin's code, Hermes's data folder or its sign-in files.
 - The page says when the date in a new name is only when the file was saved, and when a file has the same contents as another.
+- **The command line says what a scan left out**, the same way the plugin does: unread types, unreadable files, nested leftovers, hidden files, skipped links, and Drive or local limits.
+- **The Organizer page shows `not_read` and `not_scanned`**, not only the tool JSON.
+- **A case-only name clash gets `_2` at scan time**, using the same case-folded key the local executor uses, so one clash no longer freezes the whole run.
+- **Month-year dates such as `October 2026` are read** from the document.
+
+### Command line and first run
+
+- A missing or bad folder prints one sentence and how to pass `--dir`, not a traceback.
+- A CLI run moves only the approved files. Unapproved files are skipped.
+- After execute and verify, local folders are printed as real paths, not `dir-...` ids.
+- An undo preview is a dry-run: it does not say REFUSED, and it exits 0.
+- A look-only CLI scan writes `look_only` in the proposals file and does not invite approval.
+- Held-back reasons and duplicates show on the CLI.
+- OCR text is not printed unless `--verbose` is set. Durable reports keep a short excerpt only.
+- `--help` says v0.4.1. An empty folder says what to try next. The cover no longer says LIVE PANE.
+
+### Drive sign-in and private folders
+
+- Drive still needs the Organizer's own Hermes sign-in. The docs and the agent now say that this is one sign-in, done once with `hermes auth add hermes-organizer:google-drive`. A Drive connector already in Hermes is a different grant and cannot be reused.
+- Scans and report image folders stay out of the plugin's install folder and its data folder. The skills say so.
+
+### Tests
+
+- GitHub Actions runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on Python 3.12 on Windows.
 
 ### Public repository
 

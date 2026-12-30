@@ -97,7 +97,8 @@ def test_a_drive_scan_says_what_its_limit_and_its_types_left_out(
     _drive(data_dir, _fill(tmp_path / "in", extra=9), monkeypatch)
     out = _scan(tools, drive_folder_id="in")
     assert (out["files_scanned"], out["not_scanned"]) == (10, 3)
-    assert sorted(out["not_read"]) == sorted(UNREAD)  # and not the subfolder
+    assert set(UNREAD) <= set(out["not_read"])
+    assert any("subfolder" in name for name in out["not_read"])
     assert "3 more file(s)" in out["warning"]
     out = _scan(tools, drive_folder_id="in", limit=50)
     assert out["files_scanned"] == 13 and "not_scanned" not in out

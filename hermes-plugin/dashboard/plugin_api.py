@@ -437,6 +437,8 @@ def _build_board(file: str | None) -> dict:
         store = _log_store(out["log_file"])
     # Why nothing in this scan can be approved, or None.
     out["look_only"] = doc.get("look_only") if chosen else None
+    out["not_read"] = list(doc.get("not_read") or []) if chosen else []
+    out["not_scanned"] = int(doc.get("not_scanned") or 0) if chosen else 0
     out["place"] = "computer" if store or out["look_only"] else "drive"
     if out["log_file"]:
         with contextlib.suppress(OSError, ValueError):

@@ -224,17 +224,50 @@ _LOCAL_MIME = {
 }
 
 
+def _nested_images(folder: str) -> int:
+    """How many readable images and PDFs sit in this folder or below it."""
+    count = 0
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            if name.startswith("."):
+                continue
+            path = os.path.join(root, name)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            if os.path.splitext(name)[1].lower() in _LOCAL_MIME:
+                count += 1
+    return count
+
+
 def list_local_images(folder: str, on_unsupported=None) -> list[DriveFile]:
     """Images and PDFs directly inside a local folder. Links and hidden
     files are left out: a link's file lives somewhere else.
 
-    ``on_unsupported(name)`` reports each file of a type this tool does
-    not read, so the caller can say what was not looked at."""
+    ``on_unsupported(name)`` reports each file this scan did not look at:
+    a type it does not read, a hidden file, a symlink, or a subfolder
+    that holds images. The caller can then say what was left out."""
     out: list[DriveFile] = []
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
-        if (name.startswith(".") or os.path.islink(path)
-                or not os.path.isfile(path)):
+        if name.startswith("."):
+            if on_unsupported is not None:
+                on_unsupported(f"{name} (hidden)")
+            continue
+        if os.path.islink(path):
+            if on_unsupported is not None:
+                on_unsupported(f"{name} (symlink)")
+            continue
+        if os.path.isdir(path):
+            nested = _nested_images(path)
+            if on_unsupported is not None:
+                if nested:
+                    on_unsupported(
+                        f"{name}/ ({nested} image(s) in a subfolder)")
+                else:
+                    on_unsupported(f"{name}/ (subfolder)")
+            continue
+        if not os.path.isfile(path):
             continue
         if os.path.splitext(name)[1].lower() not in _LOCAL_MIME:
             if on_unsupported is not None:

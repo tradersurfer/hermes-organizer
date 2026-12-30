@@ -22,6 +22,7 @@ from hermes_organizer.indexer import DriveIndexer  # noqa: E402
 from hermes_organizer.ocr import VisionBridge  # noqa: E402
 from hermes_organizer.proposals import write_proposals  # noqa: E402
 from hermes_organizer.report import build_image_lookup, render_html  # noqa: E402
+from hermes_organizer.schemas import durable_result  # noqa: E402
 from hermes_organizer.watcher import (  # noqa: E402
     scan_drive_sample,
     scan_local_folder,
@@ -31,7 +32,8 @@ from hermes_organizer.watcher import (  # noqa: E402
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Hermes Organizer — read-only scan")
-    ap.add_argument("--dir", default="samples/drive", help="Local folder to scan")
+    ap.add_argument("--dir", default=None,
+                    help="Local folder to scan. Required unless --drive or --folder is set.")
     ap.add_argument("--drive", action="store_true", help="Scan Drive (read-only list + download)")
     ap.add_argument("--folder", default=None, help="Drive folder ID to scan (implies --drive); only images directly inside it")
     ap.add_argument("--limit", type=int, default=10, help="Max Drive files (default 10)")
@@ -46,7 +48,15 @@ def main() -> int:
                     help="Skip files an earlier --only-new scan covered and that have not changed")
     ap.add_argument("--watch", type=int, default=None, metavar="SECONDS",
                     help="Keep scanning for new files at this interval (proposals only; never renames)")
+    ap.add_argument("--verbose", action="store_true",
+                    help="Print a short excerpt of the text read from each file")
     args = ap.parse_args()
+
+    if not args.drive and not args.folder and not args.dir:
+        print("No folder given. Pass --dir with the folder to scan, "
+              "for example: python run_scan.py --dir ~/Downloads",
+              file=sys.stderr)
+        return 2
 
     vision = _vision(args)
     if args.watch:
@@ -108,14 +118,40 @@ def _stamped(path: str) -> str:
     return f"{root}-{workspace.stamp()}{ext}"
 
 
+def _folder_error(path: str) -> str | None:
+    if not path:
+        return ("No folder given. Pass --dir with the folder to scan, "
+                "for example: python run_scan.py --dir ~/Downloads")
+    if not os.path.exists(path):
+        return (f"The folder {path!r} was not found. Pass --dir with a "
+                "folder that exists, for example: "
+                "python run_scan.py --dir ~/Downloads")
+    if not os.path.isdir(path):
+        return (f"{path!r} is not a folder. Pass --dir with a folder, "
+                "for example: python run_scan.py --dir ~/Downloads")
+    plugin = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "hermes-plugin")
+    private = workspace.private_scan_reason(
+        path, plugin if os.path.isdir(plugin) else None)
+    if private:
+        return (f"{path!r} cannot be scanned: {private}. Pass --dir with "
+                "a folder of your files, for example: "
+                "python run_scan.py --dir ~/Downloads")
+    return None
+
+
 def _scan_once(args, vision, only_new: bool = False) -> int:
     skipped: list[tuple[str, str]] = []
+    not_read: list[str] = []
+    left_out: list[int] = []
     seen = (workspace.SeenFiles(os.path.join(
         os.path.dirname(args.report) or ".", workspace.SEEN_FILE))
         if only_new or args.only_new else None)
     shared = {"vision": vision, "vision_mode": args.vision, "seen": seen,
-              "on_skip": lambda name, why: skipped.append((name, why))}
-    store = None
+              "on_skip": lambda name, why: skipped.append((name, why)),
+              "on_unsupported": not_read.append,
+              "on_left_out": left_out.append}
+    store = look_only = None
     if args.drive or args.folder:
         results = scan_drive_sample(DriveIndexer(), args.download_dir, args.limit,
                                     args.audit_log, folder_id=args.folder, **shared)
@@ -124,6 +160,10 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         else:
             source = f"Google Drive (read-only, limit {args.limit})"
     else:
+        problem = _folder_error(args.dir)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
         results = scan_local_folder(args.dir, args.audit_log, **shared)
         results, store, look_only = local_drive.register(args.dir, results)
         source = f"local folder {args.dir}"
@@ -136,8 +176,16 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
               "not in the results:")
         for name, why in skipped:
             print(f"  - {name}: {why}")
-        if not results:
+        if not results and not not_read:
             return 1
+    if not_read:
+        print(f"{len(not_read)} file(s) were not looked at:")
+        for name in not_read:
+            print(f"  - {name}")
+    leftover = sum(left_out)
+    if leftover:
+        print(f"{leftover} more file(s) were left for another scan, "
+              "because this one had a limit.")
     limited = sum(1 for r in results if r.vision_skipped == "daily-limit")
     if limited:
         print(f"WARNING: the vision provider's daily allowance ran out; "
@@ -157,10 +205,13 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         "action": "propose-only (read-only scan)",
         "vision_mode": args.vision,
         **({"store": store} if store else {}),
+        **({"look_only": look_only} if look_only else {}),
         **({"drive_root": args.folder} if args.folder else {}),
         "vision_used_count": sum(1 for r in results if r.vision_used),
         "files_scanned": len(results),
-        "results": [r.model_dump() for r in results],
+        "not_read": not_read,
+        "not_scanned": leftover,
+        "results": [durable_result(r) for r in results],
     }
     workspace.write_json(args.report, payload)
 
@@ -168,10 +219,16 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         proposals_path = (args.proposals if not args.watch
                           else _stamped(args.proposals))
         write_proposals(results, proposals_path, source=source, store=store,
-                        drive_root=args.folder)
-        print(f"Proposals file: {proposals_path} "
-              "(approve by copying it to an approvals file and "
-              "flipping approved to true; see run_execute.py --help)")
+                        look_only=look_only, drive_root=args.folder,
+                        not_read=not_read, not_scanned=leftover or None)
+        if look_only:
+            print(f"Proposals file: {proposals_path} "
+                  "(look only — these files cannot be approved or moved)")
+        else:
+            print(f"Proposals file: {proposals_path} "
+                  "(approve by copying it to an approvals file and "
+                  "setting approved to true on the files you accept; "
+                  "see run_execute.py --help)")
 
     if args.html:
         image_dir = (args.download_dir if args.drive or args.folder
@@ -185,13 +242,26 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
 
     print(f"\nHermes Organizer — read-only scan of {source}")
     print(f"Files scanned: {len(results)} | report: {args.report}\n")
+    if not results:
+        print("No images or PDFs were found in this folder.")
+        if not_read:
+            print("The files that were left out are listed above.")
+        print("Next: put images or PDFs in the folder, or pass --dir "
+              "with another folder.")
+        if seen is not None:
+            seen.save()
+        return 0
     for r in results:
         c = r.visual_classification
         print(f"- {r.metadata.original_name}")
         print(f"  {c.category} / {c.subcategory}  (confidence {c.confidence:.2f})")
-        print(f"  OCR chars: {len(r.extracted_text)} | engine: {r.ocr_engine}")
-        if r.extracted_text:
-            print(f"  text: {r.extracted_text[:160]!r}")
+        if c.held_back:
+            print(f"  held back: {c.held_back}")
+        if r.duplicate_of:
+            print(f"  duplicate of {r.duplicate_of}")
+        if args.verbose and r.extracted_text:
+            excerpt = r.extracted_text[:160]
+            print(f"  text: {excerpt!r}")
         print(f"  propose: {r.proposed_filename or '(none — human review)'} -> {r.target_folder_path}")
     flagged = sum(1 for r in results if r.visual_classification.subcategory == "Requires_Human_Review")
     print(f"\n{flagged} file(s) flagged for human review (confidence < 0.60).")

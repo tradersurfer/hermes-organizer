@@ -60,7 +60,9 @@ def proposal_hash(file_id: str, proposed_filename: str | None,
 
 def build_proposals(results, source: str = "", store: dict | None = None,
                     look_only: str | None = None,
-                    drive_root: str | None = None) -> dict:
+                    drive_root: str | None = None,
+                    not_read: list | None = None,
+                    not_scanned: int | None = None) -> dict:
     """One entry per scan result, approvals defaulting to false.
 
     ``store`` names the folder on this computer the files are in; without
@@ -96,6 +98,8 @@ def build_proposals(results, source: str = "", store: dict | None = None,
         **({"store": store} if store else {}),
         **({"look_only": look_only} if look_only else {}),
         **({"drive_root": drive_root} if drive_root else {}),
+        **({"not_read": list(not_read)} if not_read else {}),
+        **({"not_scanned": not_scanned} if not_scanned else {}),
         "proposals": entries,
     }
 
@@ -103,10 +107,13 @@ def build_proposals(results, source: str = "", store: dict | None = None,
 def write_proposals(results, path: str, source: str = "",
                     store: dict | None = None,
                     look_only: str | None = None,
-                    drive_root: str | None = None) -> dict:
+                    drive_root: str | None = None,
+                    not_read: list | None = None,
+                    not_scanned: int | None = None) -> dict:
     """Write the proposals file for a scan. Returns the document."""
     doc = build_proposals(results, source=source, store=store,
-                          look_only=look_only, drive_root=drive_root)
+                          look_only=look_only, drive_root=drive_root,
+                          not_read=not_read, not_scanned=not_scanned)
     write_json(path, doc)
     return doc
 
@@ -259,16 +266,10 @@ def match_approvals(proposals_doc: dict, approvals_doc: dict
         if entry.get("proposed_filename") is None:
             continue  # human review — nothing to approve, reported as skipped
         decision = approvals.get(file_id)
-        if decision is None:
-            problems.append(
-                f"{entry['original_name']!r}: no approval entry — "
-                "every proposal must be explicitly approved"
-            )
-            continue
-        if not decision.get("approved"):
-            problems.append(
-                f"{entry['original_name']!r}: not approved"
-            )
+        if decision is None or not decision.get("approved"):
+            # Unapproved files are skipped, not a reason to refuse the
+            # ones the person did approve. A run with none approved is
+            # refused below.
             continue
         expected = proposal_hash(
             file_id, entry["proposed_filename"], entry["target_folder_path"],
@@ -282,4 +283,6 @@ def match_approvals(proposals_doc: dict, approvals_doc: dict
             )
             continue
         approved.append(entry)
+    if not approved and not problems:
+        problems.append("nothing approved")
     return approved, problems

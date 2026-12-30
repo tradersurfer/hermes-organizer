@@ -596,6 +596,15 @@ function OrganizerPage(props) {
       children: jsx(Text, { children: 'These files can be looked at but not moved: ' + board.look_only + '. To move files, scan the folder they really live in.' }),
     }, 'look-only') : null,
 
+    (board.not_read && board.not_read.length) || board.not_scanned ? jsx(Box, {
+      children: jsxs('div', {
+        children: [
+          board.not_read && board.not_read.length ? jsx(Text, { children: board.not_read.length + ' file(s) were not looked at: ' + board.not_read.slice(0, 8).join(', ') + (board.not_read.length > 8 ? ', and more' : '') + '.' }) : null,
+          board.not_scanned ? jsx(Text, { children: board.not_scanned + ' more file(s) were left for another scan, because this one had a limit.' }) : null,
+        ],
+      }),
+    }, 'left-out') : null,
+
     selectable.length && !run ? jsxs('div', {
       style: { display: 'flex', flexDirection: 'column', gap: 4 },
       children: [

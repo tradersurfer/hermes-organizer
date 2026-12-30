@@ -95,6 +95,12 @@ def why_not(folder: str) -> str | None:
     return None
 
 
+def folder_path(root: str, folder: str) -> str:
+    """The folder a person can open, from a local folder ID."""
+    rel = _folder_rel(folder)
+    return os.path.join(root, rel) if rel else root
+
+
 def folder_id(rel: str) -> str:
     """The ID of a folder, from its path inside the scanned one."""
     if not rel:

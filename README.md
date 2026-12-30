@@ -60,12 +60,14 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # Scan a local folder, or a Drive folder by ID. Read-only.
 .venv/bin/python run_scan.py --dir ~/Downloads --proposals proposals.json
+# A missing folder prints how to pass --dir, not a traceback.
 .venv/bin/python run_scan.py --folder <drive-folder-id> --limit 50 --proposals proposals.json
 
 # Keep looking for new files every hour. Still read-only.
 .venv/bin/python run_scan.py --folder <drive-folder-id> --watch 3600 --proposals proposals.json
 
 # Approve: copy the file, set "approved": true on the entries you accept.
+# Files left false are skipped; the approved ones still run.
 cp proposals.json approvals.json
 
 # Preview, then run, check, and undo.
@@ -77,7 +79,7 @@ cp proposals.json approvals.json
 
 For a folder on your computer the log is `execution-log-local-<id>.jsonl`; the run prints its name.
 
-Every proposal in a proposals file must be approved for it to run. To run part of a scan by hand, remove the entries you do not want from both files; the page and the tools do this for you.
+A CLI run moves only the files marked approved. Leave the rest false to skip them. The page and the tools do the same by writing a smaller batch.
 
 ## What it recognizes
 

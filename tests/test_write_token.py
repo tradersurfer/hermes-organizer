@@ -103,7 +103,7 @@ def test_rollback_dry_run_still_needs_no_token(monkeypatch, tmp_path):
                           log_path, execute=True, write_token=token_for(doc))
     writes = len(fake.writes)
     report = execution_mod.rollback(log_path, DriveWriter(), execute=False)
-    assert report["refused"]
+    assert report["refused"] == []
     assert len(report["would_restore"]) == 1
     assert len(fake.writes) == writes
 

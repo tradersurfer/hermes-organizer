@@ -34,6 +34,9 @@ NONE = datetime(2000, 1, 1)
     ("newborn clinic 03/02/2026", "2026-03-02"),
     # Day first, when it cannot be anything else.
     ("Fecha 25/12/2025", "2025-12-25"),
+    ("Statement period October 2026", "2026-10-01"),
+    ("Oct 2026 statement", "2026-10-01"),
+    ("October 12, 2026", "2026-10-12"),
 ])
 def test_document_date(text, expected):
     found = extract_date(text, fallback=NONE)
