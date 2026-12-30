@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Unreleased (v0.5.0)
 
 From a real test run on Hermes Cloud on 2026-12-29.
 
@@ -22,6 +22,12 @@ From a real test run on Hermes Cloud on 2026-12-29.
 - **When Drive is not signed in for the Organizer,** the agent now explains that Hermes's own Drive connector is a separate sign-in, gives the user the two ways on, and is told not to look for another key or token.
 - **The agent is told to stay with the Organizer's tools:** not to read the plugin's code, Hermes's data folder or its sign-in files.
 - The page says when the date in a new name is only when the file was saved, and when a file has the same contents as another.
+
+### Public repository
+
+- Removed internal agent handoff and planning notes from the public tree.
+- Added CONTRIBUTING.md and SECURITY.md.
+- `.gitignore` now keeps handoff and review briefs, and local secret files, out of the repository.
 
 ## 0.4.1
 

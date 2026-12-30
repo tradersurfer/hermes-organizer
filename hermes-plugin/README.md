@@ -95,7 +95,7 @@ Each key goes only to its own provider: a redirect is refused before anything fo
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
 
-An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md section 6 explains the limits.
+An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md approval trust model explains the limits.
 
 **If you turn Hermes's approvals off** (`/yolo`, or `approvals.mode: off`), Hermes asks about nothing, this plugin included. Smart approvals still ask.
 
