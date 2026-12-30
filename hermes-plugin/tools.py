@@ -303,7 +303,15 @@ def _unasked_run_refusal(name: str, args: dict, digest: str,
     if kwargs.get("approved_in_pane") is True:
         return None
     if not (settings.bound() or in_hermes()):
-        return None  # the command line and the MCP server ask on their own
+        # The MCP server asks the host, then passes this keyword. It is
+        # not a tool argument, so an agent cannot set it. The command
+        # line asks in run_execute.py and never calls these handlers.
+        if kwargs.get("human_confirmed") is True:
+            return None
+        return ("A real run or undo needs a person to confirm it. Over "
+                "MCP the host asks; on the command line, confirm in the "
+                "terminal or pass --yes yourself. Nothing was renamed or "
+                "moved.")
     if not APPROVAL_HOOK_REGISTERED:
         return ("This Hermes could not register the Organizer's approval "
                 "prompt, so real runs from chat are off. Approve and run "

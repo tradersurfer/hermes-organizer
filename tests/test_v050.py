@@ -131,7 +131,7 @@ def test_help_version_matches_the_plugin():
         [sys.executable, os.path.join(REPO_ROOT, "run_execute.py"), "--help"],
         capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0
-    assert "v0.4.1" in proc.stdout
+    assert "v0.4.2" in proc.stdout
     assert "v0.7.0" not in proc.stdout
 
 

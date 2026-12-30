@@ -8,8 +8,10 @@ per-item approval, matching hashes, dry-run by default.
 
     claude mcp add hermes-organizer -- python /path/to/run_mcp.py
 
-The tools that can change files are marked as such, so a host that asks
-before running a tool can ask before those.
+The tools that can change files are marked as such. A real execute or
+rollback also asks the host to confirm with the person, through MCP
+elicitation. If the host cannot ask, the run is refused. There is no
+tool an agent can call to answer that question.
 """
 from __future__ import annotations
 
@@ -55,9 +57,14 @@ class Server:
 
     def __init__(self) -> None:
         plugin = _load_plugin()
+        self._plugin = plugin
         self._handlers = {name: fn for name, _schema, fn in plugin._TOOLS}
         self._tools = [self._describe(schema)
                        for _name, schema, _fn in plugin._TOOLS]
+        self._client_caps: dict = {}
+        self._elicit_n = 0
+        self._stdin = sys.stdin
+        self._stdout = sys.stdout
 
     @staticmethod
     def _describe(schema: dict) -> dict:
@@ -86,11 +93,13 @@ class Server:
             return _error(request_id, -32602, "params must be an object")
         if method == "initialize":
             asked = params.get("protocolVersion")
+            caps = params.get("capabilities") or {}
+            self._client_caps = caps if isinstance(caps, dict) else {}
             return _result(request_id, {
                 "protocolVersion": (asked if asked in PROTOCOL_VERSIONS
                                     else PROTOCOL_VERSIONS[0]),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "hermes-organizer", "version": "0.4.1"},
+                "serverInfo": {"name": "hermes-organizer", "version": "0.4.2"},
                 "instructions": INSTRUCTIONS,
             })
         if method == "ping":
@@ -102,18 +111,92 @@ class Server:
         return _error(request_id, -32601, f"Method not found: {method}")
 
     def _call(self, request_id, params: dict) -> dict:
-        handler = self._handlers.get(params.get("name"))
+        name = params.get("name")
+        handler = self._handlers.get(name)
         if handler is None:
             return _error(request_id, -32602,
-                          f"Unknown tool: {params.get('name')}")
+                          f"Unknown tool: {name}")
+        args = params.get("arguments") or {}
+        kwargs = {}
+        if (name in _CHANGES_DRIVE and isinstance(args, dict)
+                and args.get("execute") is True):
+            refusal = self._confirm_with_human(name, args)
+            if refusal:
+                text = json.dumps({"status": "error", "error": refusal})
+                return _result(request_id, {
+                    "content": [{"type": "text", "text": text}],
+                    "isError": True,
+                })
+            kwargs["human_confirmed"] = True
         # stdout carries the protocol. A library that prints would corrupt
         # it, so anything printed during a call goes to stderr.
         with contextlib.redirect_stdout(sys.stderr):
-            text = handler(params.get("arguments") or {})
+            text = handler(args, **kwargs)
         return _result(request_id, {
             "content": [{"type": "text", "text": text}],
             "isError": json.loads(text).get("status") != "success",
         })
+
+    def _confirm_with_human(self, name: str, args: dict) -> str | None:
+        """Ask the person through the host, or refuse. Never an agent."""
+        tools = self._plugin.tools
+        ask = tools.approval_request(name, args)
+        if ask is None:
+            return ("This run could not be shown for confirmation, so "
+                    "nothing was renamed or moved.")
+        if ask.get("action") == "block":
+            return ask.get("message") or (
+                "This run was refused. Nothing was renamed or moved.")
+        if "elicitation" not in self._client_caps:
+            return ("This MCP host cannot ask you to confirm a real run "
+                    "or undo, so nothing was renamed or moved. Use a host "
+                    "that supports elicitation, the Organizer page in "
+                    "Hermes Desktop, or the command line.")
+        if not self._elicit(ask.get("message") or "Confirm this run?"):
+            return ("The run was not confirmed, so nothing was renamed "
+                    "or moved.")
+        return None
+
+    def _elicit(self, message: str) -> bool:
+        """One elicitation round-trip. Anything other than a clear yes
+        is a no."""
+        self._elicit_n += 1
+        req_id = f"elicit-{self._elicit_n}"
+        self._stdout.write(json.dumps({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "elicitation/create",
+            "params": {
+                "message": message,
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "confirm": {
+                            "type": "boolean",
+                            "title": "Yes, do this",
+                            "description": "Only a person should answer.",
+                        },
+                    },
+                    "required": ["confirm"],
+                },
+            },
+        }) + "\n")
+        self._stdout.flush()
+        while True:
+            line = self._stdin.readline()
+            if not line:
+                return False
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(reply, dict) or reply.get("id") != req_id:
+                return False
+            result = reply.get("result") or {}
+            if result.get("action") != "accept":
+                return False
+            content = result.get("content") or {}
+            return content.get("confirm") is True
 
 
 def _result(request_id, result: dict) -> dict:

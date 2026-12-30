@@ -65,7 +65,11 @@ def tools(plugin):
 
 
 def _call(tools_mod, name, args):
-    raw = getattr(tools_mod, name)(args)
+    kwargs = {}
+    if (name in ("organizer_execute", "organizer_rollback")
+            and isinstance(args, dict) and args.get("execute") is True):
+        kwargs["human_confirmed"] = True
+    raw = getattr(tools_mod, name)(args, **kwargs)
     return json.loads(raw)
 
 
@@ -75,7 +79,7 @@ def test_manifest_parses_and_lists_seven_tools():
     with open(os.path.join(PLUGIN_DIR, "plugin.yaml"), encoding="utf-8") as fh:
         manifest = yaml.safe_load(fh)
     assert manifest["name"] == "hermes-organizer"
-    assert manifest["version"] == "0.4.1"
+    assert manifest["version"] == "0.4.2"
     assert manifest["author"] == "tradersurfer93"
     assert manifest["license"] == "MIT"
     assert manifest["requires_hermes"] == ">=0.22.3"

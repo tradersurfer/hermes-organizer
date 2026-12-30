@@ -36,7 +36,7 @@ From a real test run on Hermes Cloud on 2026-12-29.
 - A look-only CLI scan writes `look_only` in the proposals file and does not invite approval.
 - Held-back reasons and duplicates show on the CLI.
 - OCR text is not printed unless `--verbose` is set. Durable reports keep a short excerpt only.
-- `--help` says v0.4.1. An empty folder says what to try next. The cover no longer says LIVE PANE.
+- `--help` matches the current 0.4.x version. An empty folder says what to try next. The cover no longer says LIVE PANE.
 
 ### Drive sign-in and private folders
 
@@ -52,6 +52,15 @@ From a real test run on Hermes Cloud on 2026-12-29.
 - Removed internal agent handoff and planning notes from the public tree.
 - Added CONTRIBUTING.md and SECURITY.md.
 - `.gitignore` now keeps handoff and review briefs, and local secret files, out of the repository.
+
+## 0.4.2
+
+Security fixes. Nothing changes in how files are read, named, or approved.
+
+- A record of a folder on this computer can no longer point a move at a file outside that folder. Paths that leave the folder, absolute paths, and links that lead out are refused on every look-up, rename, and undo.
+- A real run or undo from the MCP server or the command line now needs a person to confirm it. The MCP host asks; if it cannot, the run is refused. The command line asks in the terminal, or takes `--yes` when you type that yourself. Dry-run is still the default. There is no tool an agent can call to answer for you.
+- Drive folder IDs are checked before they go into a search, including the folder a run starts from.
+- A local rename no longer replaces a file that appears at the destination at the last moment.
 
 ## 0.4.1
 

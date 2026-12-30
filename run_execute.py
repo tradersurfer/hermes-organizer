@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI: execute approved Hermes Organizer proposals (v0.4.1).
+"""CLI: execute approved Hermes Organizer proposals (v0.4.2).
 
 Default is DRY-RUN: prints exactly what would happen (rename X -> Y,
 move A -> B, folders that would be created) with zero
@@ -22,13 +22,14 @@ Usage:
   python run_execute.py --proposals sample_reports/proposals.json \\
       --approvals sample_reports/approvals.json --log execution-log.jsonl
 
-  # 4. Execute for real (needs --execute; refuses without it).
+  # 4. Execute for real (needs --execute; refuses without it). A person
+  #    confirms in the terminal, or passes --yes themselves.
   python run_execute.py --proposals sample_reports/proposals.json \\
       --approvals sample_reports/approvals.json --log execution-log.jsonl \\
       --execute
 
   # 5. Roll back from the execution log (dry-run unless --execute).
-  python run_execute.py --rollback execution-log.jsonl [--execute]
+  python run_execute.py --rollback execution-log.jsonl [--execute] [--yes]
 
   # 6. Verify a past execution log against live Drive (read-only).
   python run_execute.py --verify execution-log.jsonl
@@ -95,9 +96,24 @@ def _print_verification(verification: list[dict], drive) -> int:
     return bad
 
 
+def _human_confirmed(args, what: str) -> bool:
+    """A real write needs a person: --yes typed by them, or a yes at
+    the terminal. A pipe or a script is not a person."""
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        return False
+    print(f"This will {what}. Nothing is deleted.")
+    try:
+        answer = input("Type yes to continue: ")
+    except EOFError:
+        return False
+    return answer.strip().lower() == "yes"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Hermes Organizer v0.4.1 — execute approved proposals"
+        description="Hermes Organizer v0.4.2 — execute approved proposals"
     )
     ap.add_argument("--proposals", default=None,
                     help="Proposals file from run_scan.py --proposals")
@@ -107,6 +123,9 @@ def main() -> int:
                     help="Print the plan only (this is also the default)")
     ap.add_argument("--execute", action="store_true",
                     help="Perform the renames + moves for real")
+    ap.add_argument("--yes", action="store_true",
+                    help="Confirm a real run or undo. Type this yourself; "
+                    "without it the command asks in the terminal")
     ap.add_argument("--rollback", default=None,
                     help="Execution log (JSONL) to restore from")
     ap.add_argument("--verify", default=None,
@@ -137,6 +156,10 @@ def main() -> int:
         try:
             records = execution.load_log(args.rollback)
             drive = local_drive.writer_for(local_drive.store_of_log(records))
+            if args.execute and not _human_confirmed(args, "undo these changes"):
+                print("REFUSED: a real undo needs a person to confirm it. "
+                      "Nothing was restored.", file=sys.stderr)
+                return 1
             token = (execution.mint_write_token(execution.hashes_of(
                 execution.active_records(records)))
                 if args.execute else None)
@@ -197,6 +220,10 @@ def main() -> int:
         local_drive.log_name(drive.store["root"]) if drive.store
         else workspace.DEFAULT_LOG)
     if args.execute:
+        if not _human_confirmed(args, "rename and move these files"):
+            print("REFUSED: a real run needs a person to confirm it. "
+                  "Nothing was renamed or moved.", file=sys.stderr)
+            return 1
         # The runtime gate: only --execute on the command line mints
         # the per-call write token rollback()/execute() require.
         token = execution.mint_write_token(execution.hashes_of(

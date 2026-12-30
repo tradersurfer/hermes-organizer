@@ -83,7 +83,12 @@ def make_samples(folder):
 
 def _call(tools, fn_name, args):
     """Call a tool handler and parse its JSON. Raises on error status."""
-    raw = getattr(tools, fn_name)(args)
+    kwargs = {}
+    if (fn_name in ("organizer_execute", "organizer_rollback")
+            and args.get("execute") is True):
+        # The demo fixture stands in for the user's yes.
+        kwargs["human_confirmed"] = True
+    raw = getattr(tools, fn_name)(args, **kwargs)
     payload = json.loads(raw)
     if payload.get("status") != "success":
         raise RuntimeError(f"{fn_name} failed: {payload.get('error')}")

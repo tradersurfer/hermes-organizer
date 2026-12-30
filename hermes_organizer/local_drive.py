@@ -18,11 +18,14 @@ There is no call in this module that removes a file or a folder.
 from __future__ import annotations
 
 import base64
+import ctypes
+import ctypes.util
 import errno
 import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import unicodedata
 
@@ -146,6 +149,100 @@ def _explain(exc: OSError) -> str:
     return str(exc.strerror or exc)
 
 
+def _outside() -> LocalFileError:
+    return LocalFileError(
+        "that path is outside the folder that was scanned, and files "
+        "are only moved inside it")
+
+
+def _check_rel(rel: str) -> None:
+    """Refuse an index path that is not a plain relative path."""
+    if not isinstance(rel, str) or not rel:
+        raise _outside()
+    if (os.path.isabs(rel) or rel.startswith(("/", "\\"))
+            or (len(rel) >= 2 and rel[1] == ":")
+            or "\\" in rel or "\x00" in rel):
+        raise _outside()
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise _outside()
+
+
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+_RENAME_EXCL = 0x00000004
+
+
+def _rename_exclusive(source: str, target: str) -> None:
+    """Rename ``source`` to ``target`` without replacing a file that is
+    already there. Linux and macOS ``os.rename`` would overwrite."""
+    if os.name == "nt":
+        os.rename(source, target)
+        return
+    if sys.platform == "darwin":
+        _renamex_np(source, target)
+        return
+    try:
+        _renameat2(source, target)
+        return
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP):
+            raise
+    _link_then_drop_source(source, target)
+
+
+def _renameat2(source: str, target: str) -> None:
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6",
+                       use_errno=True)
+    if not hasattr(libc, "renameat2"):
+        raise OSError(errno.ENOSYS, "renameat2 is not available")
+    libc.renameat2.argtypes = [
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+        ctypes.c_uint]
+    libc.renameat2.restype = ctypes.c_int
+    rc = libc.renameat2(
+        _AT_FDCWD, os.fsencode(source), _AT_FDCWD, os.fsencode(target),
+        _RENAME_NOREPLACE)
+    if rc != 0:
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), target)
+        raise OSError(err, os.strerror(err), target)
+
+
+def _renamex_np(source: str, target: str) -> None:
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.dylib",
+                       use_errno=True)
+    if not hasattr(libc, "renamex_np"):
+        _link_then_drop_source(source, target)
+        return
+    libc.renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    libc.renamex_np.restype = ctypes.c_int
+    rc = libc.renamex_np(os.fsencode(source), os.fsencode(target), _RENAME_EXCL)
+    if rc != 0:
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), target)
+        raise OSError(err, os.strerror(err), target)
+
+
+def _link_then_drop_source(source: str, target: str) -> None:
+    """Exclusive create of the new name, then drop the old one.
+
+    ``os.link`` fails if ``target`` already exists, so a file that
+    appears between the check and the move is never overwritten.
+    """
+    os.link(source, target)
+    try:
+        os.unlink(source)
+    except OSError:
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        raise
+
+
 # ------------------------------------------------------------------ index
 
 
@@ -263,7 +360,21 @@ class LocalWriter(DriveWriter):
         return path
 
     def _full(self, rel: str) -> str:
-        return os.path.join(self.root, *rel.split("/"))
+        """The path of ``rel`` inside the scanned folder.
+
+        ``..``, absolute paths, and any path whose real location (after
+        following links) is outside the scanned folder are refused.
+        """
+        _check_rel(rel)
+        path = os.path.join(self.root, *rel.split("/"))
+        real_root = os.path.realpath(self.root)
+        real = os.path.realpath(path)
+        if not _same_or_inside(real, real_root):
+            raise _outside()
+        parent = os.path.realpath(os.path.dirname(path))
+        if not _same_or_inside(parent, real_root):
+            raise _outside()
+        return path
 
     def _locate(self, entry: dict) -> str:
         """Where the file is now. ``next`` is set only while a rename is
@@ -365,6 +476,9 @@ class LocalWriter(DriveWriter):
             target_folder = self._folder(folder_id(parent))
             there = f"{parent}/{name}" if parent else name
             source, target = self._full(here), os.path.join(target_folder, name)
+            if not _same_or_inside(os.path.realpath(os.path.dirname(target)),
+                                   os.path.realpath(self.root)):
+                raise _outside()
             self._refuse_if_taken(source, target, name)
 
             # Written down first, so a run cut off right after the rename
@@ -377,7 +491,15 @@ class LocalWriter(DriveWriter):
                     f"the move could not be recorded, so it was not made: "
                     f"{_explain(exc)}") from exc
             try:
-                os.rename(source, target)
+                # Same file, different case: exclusive rename would see
+                # the name as taken. That is the way to change only case.
+                if (os.path.lexists(target)
+                        and os.path.normpath(source).casefold()
+                        == os.path.normpath(target).casefold()
+                        and os.path.samefile(source, target)):
+                    os.rename(source, target)
+                else:
+                    _rename_exclusive(source, target)
             except OSError as exc:
                 raise LocalFileError(
                     f"{current!r} could not be moved: "

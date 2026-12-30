@@ -1,7 +1,7 @@
 manifest_version: 2
 api_version: 1
 name: hermes-organizer
-version: 0.4.1
+version: 0.4.2
 description: >-
   Hermes Organizer cleans up the unnamed images in your Downloads folder, any
   other folder on your computer, or Google Drive. It reads each one on your own

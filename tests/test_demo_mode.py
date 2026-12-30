@@ -98,7 +98,7 @@ def test_a_demo_approval_does_nothing_on_the_real_drive(  # noqa: F811
     monkeypatch.setattr(drive_channel, "channel_name", lambda: "hermes")
     out = json.loads(tools.organizer_execute({
         "proposals_path": proposals, "approvals_path": out["approvals_path"],
-        "execute": True}))
+        "execute": True}, human_confirmed=True))
     assert out["status"] == "error" and out.get("executed", []) == []
     assert not set(calls) & {"update", "create"}
 
