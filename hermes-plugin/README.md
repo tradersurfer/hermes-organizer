@@ -2,7 +2,7 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.4.2 (what changed: the repository's CHANGELOG).
+- **Version:** 0.5.0 (what changed: the repository's CHANGELOG).
 - **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.

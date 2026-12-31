@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI: execute approved Hermes Organizer proposals (v0.4.2).
+"""CLI: execute approved Hermes Organizer proposals (v0.5.0).
 
 Default is DRY-RUN: prints exactly what would happen (rename X -> Y,
 move A -> B, folders that would be created) with zero
@@ -113,7 +113,7 @@ def _human_confirmed(args, what: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Hermes Organizer v0.4.2 — execute approved proposals"
+        description="Hermes Organizer v0.5.0 — execute approved proposals"
     )
     ap.add_argument("--proposals", default=None,
                     help="Proposals file from run_scan.py --proposals")
