@@ -36,6 +36,9 @@ Usage:
 
 Exit codes: 0 ok; 1 refused (gates, hash mismatch, collision,
 verification mismatch) or error; 2 bad arguments / unreadable files.
+A real run is also 1 when it is partial: an approved file was in use
+by another program, so it was skipped (nothing changed for it) while
+the other approved files were moved and verified.
 Nothing is ever deleted. The scan path (run_scan.py) never writes.
 """
 from __future__ import annotations
@@ -77,6 +80,10 @@ def _print_plan(planned: dict) -> None:
     for folder in planned["new_folders"]:
         print(f"  create folder: {folder}")
     for item in planned["skipped"]:
+        if item["reason"] == execution.IN_USE_REASON:
+            print(f"  SKIPPED (file is in use): {item['original_name']} "
+                  "— nothing changed for it")
+            continue
         print(f"  skip: {item['original_name']!r} ({item['reason']})")
     if not planned["refused"] and not planned["steps"]:
         print("  (nothing to do — every file is skipped)")
@@ -247,6 +254,10 @@ def main() -> int:
         for folder_id in report["folders_created"]:
             print(f"  created folder: {_place_name(drive, folder_id)}")
         for item in report["skipped"]:
+            if item["reason"] == execution.IN_USE_REASON:
+                print(f"  SKIPPED (file is in use): {item['original_name']} "
+                      "— nothing changed for it")
+                continue
             print(f"  skip: {item['original_name']!r} ({item['reason']})")
         print(f"\nExecuted {len(report['executed'])} file(s). "
               f"Log: {log_path}")
@@ -258,6 +269,15 @@ def main() -> int:
                   "--rollback to undo.")
             return 1
         print("All executed files verified ok.")
+        in_use = [item["original_name"] for item in report["skipped"]
+                  if item["reason"] == execution.IN_USE_REASON]
+        if in_use:
+            print(f"Partial: {len(in_use)} approved file(s) were in use by "
+                  "another program and not moved: "
+                  + ", ".join(repr(n) for n in in_use)
+                  + ". Close whatever has them open, scan again and "
+                  "approve them to move them.")
+            return 1
         return 0
 
     planned = execution.plan(

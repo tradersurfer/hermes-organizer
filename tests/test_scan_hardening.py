@@ -302,7 +302,10 @@ def test_a_link_out_of_the_data_folder_is_refused(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
     (tmp_path / "hermes").mkdir()
-    os.symlink(tmp_path / "hermes", data / "out")
+    try:
+        os.symlink(tmp_path / "hermes", data / "out", target_is_directory=True)
+    except OSError:
+        pytest.skip("links need extra rights here")
     monkeypatch.setenv("ORGANIZER_DATA_DIR", str(data))
     with pytest.raises(workspace.OutsideDataFolder):
         workspace.resolve("out/config.yaml")

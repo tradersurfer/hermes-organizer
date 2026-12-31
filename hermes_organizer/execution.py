@@ -417,6 +417,17 @@ def _check_collision(drive: DriveWriter, folder_id: str, name: str,
     return None
 
 
+IN_USE_REASON = "file is in use"
+
+
+def _in_use(exc: BaseException) -> bool:
+    """True when a file on this computer could not be opened because
+    another program holds it (a Windows sharing lock) or access to it
+    is denied. Only that one file is affected."""
+    cause = exc.__cause__
+    return isinstance(cause, PermissionError)
+
+
 def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
          root_folder_id: str = "root") -> dict:
     """Dry-run plan: everything execute() would do, zero write calls.
@@ -489,6 +500,17 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
             )
             continue
         except (DriveCliError, ExecutionError) as exc:
+            if _in_use(exc):
+                # One file another program holds open (Windows refuses to
+                # open it for anyone else). Nothing can be checked or
+                # moved for it, so it is left alone and the other
+                # approved files go ahead.
+                result["skipped"].append({
+                    "file_id": file_id,
+                    "original_name": entry["original_name"],
+                    "reason": IN_USE_REASON,
+                })
+                continue
             if not is_not_found(exc):
                 # Sign-in or network trouble: the same for every file.
                 result["refused"].append(

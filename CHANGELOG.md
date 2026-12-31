@@ -37,6 +37,7 @@ From a real test run on Hermes Cloud on 2026-12-29.
 - Held-back reasons and duplicates show on the CLI.
 - OCR text is not printed unless `--verbose` is set. Durable reports keep a short excerpt only.
 - `--help` matches the current 0.4.x version. An empty folder says what to try next. The cover no longer says LIVE PANE.
+- **A file another program has open no longer stops the other approved files.** On Windows, a file held with a lock could not be read before the run, and the whole batch was refused with `Execution refused:`. Now that file is skipped and the preview and the run both say `SKIPPED (file is in use): <name> — nothing changed for it`. The other approved files move, are checked afterwards, and are written to the execution log, so undo still puts them back. A real run that skipped a file this way exits 1, to show it was partial. Other read errors still refuse the whole run, as before.
 
 ### Drive sign-in and private folders
 
@@ -46,6 +47,7 @@ From a real test run on Hermes Cloud on 2026-12-29.
 ### Tests
 
 - GitHub Actions runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on Python 3.12 on Windows.
+- Two tests that failed on Windows now behave there: the data-folder link test skips when Windows will not create a link without extra rights, and the redirect test checks that the redirect target never receives the key, even if Windows drops the connection before the refusal arrives.
 
 ### Public repository
 
