@@ -54,6 +54,7 @@ from .errors import (  # noqa: F401 - re-exported, callers import them here
     ExecutionDisabled,
     ExecutionError,
     FileChanged,
+    FileInUse,
     GateRefused,
     LocalFileError,
     WriteScopeError,
@@ -428,6 +429,12 @@ def _in_use(exc: BaseException) -> bool:
     return isinstance(cause, PermissionError)
 
 
+def in_use_names(skipped: list[dict]) -> list[str]:
+    """The approved files a plan or run left alone because they were open."""
+    return [s["original_name"] for s in skipped
+            if s["reason"] == IN_USE_REASON]
+
+
 def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
          root_folder_id: str = "root") -> dict:
     """Dry-run plan: everything execute() would do, zero write calls.
@@ -686,8 +693,19 @@ def _run_steps(steps: list[dict], drive: DriveWriter, log_path: str,
     for index, step in enumerate(steps):
         if on_progress is not None:
             on_progress(index, len(steps), step["original_name"])
-        record = _run_step(step, drive, root_folder_id, folder_created,
-                           len(report["executed"]))
+        try:
+            record = _run_step(step, drive, root_folder_id, folder_created,
+                               len(report["executed"]))
+        except FileInUse:
+            # Many programs let others read a file they have open but not
+            # rename it, so the plan could not see this coming. The file is
+            # untouched and says nothing about the others.
+            report["skipped"].append({
+                "file_id": step["file_id"],
+                "original_name": step["original_name"],
+                "reason": IN_USE_REASON,
+            })
+            continue
         append_log_record(log_path, record)
         report["executed"].append(record)
     if on_progress is not None:
@@ -700,7 +718,12 @@ def _run_step(step: dict, drive: DriveWriter, root_folder_id: str,
     file_id = step["file_id"]
     # Re-check fresh state right before the write: the file may have
     # moved or been renamed since the plan was built.
-    current = drive.get_file(file_id)
+    try:
+        current = drive.get_file(file_id)
+    except DriveCliError as exc:
+        if _in_use(exc):  # opened by another program since the plan
+            raise FileInUse(str(exc)) from exc
+        raise
     if (current.get("name") != step["original_name"]
             or set(current.get("parents", []))
             != set(step["original_parent_ids"])):

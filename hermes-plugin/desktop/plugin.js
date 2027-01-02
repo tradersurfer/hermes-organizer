@@ -244,12 +244,20 @@ function changeWords(steps) {
     ? { done: 'moved', act: 'Move ' } : { done: 'renamed and moved', act: 'Rename and move ' }
 }
 
+// The approved files a plan or run left alone because another program has
+// them open, in words, or null.
+function inUseLine(skipped) {
+  const names = (skipped || []).filter((s) => s.reason === 'file is in use').map((s) => s.original_name)
+  return names.length ? 'Open in another program, so not moved: ' + names.join(', ') + '. Close ' + (names.length === 1 ? 'it' : 'them') + ', then scan again.' : null
+}
+
 // What a confirmed click will do, spelled out, then the click itself.
 function PlanCard(props) {
   const { plan, busy } = props
   const steps = plan.steps || []
   const refused = plan.refused || []
   const folders = plan.new_folders || []
+  const inUse = inUseLine(plan.skipped)
   if (refused.length) {
     return jsxs(Box, {
       role: 'alert',
@@ -263,7 +271,7 @@ function PlanCard(props) {
   if (!steps.length) {
     return jsxs(Box, {
       children: [
-        jsx(Text, { children: 'Nothing left to do: these files are already in place.' }),
+        jsx(Text, { children: inUse || 'Nothing left to do: these files are already in place.' }),
         jsx(Buttons, { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: props.onCancel, children: 'Close' }) }),
       ],
     })
@@ -279,6 +287,7 @@ function PlanCard(props) {
           jsx(Text, { size: 11, children: ['→ ' + folderLabel(s.target_folder_path) + ' / ', ...wrappable(s.proposed_filename)] }),
         ],
       }, s.file_id)),
+      inUse ? jsx(Text, { size: 11, children: inUse }) : null,
       folders.length ? jsx(Text, { dim: true, size: 11, children: 'New folders: ' + deepest(folders).map(folderLabel).join(', ') }) : null,
       jsx(Text, { dim: true, size: 11, children: 'Nothing is deleted, and you can undo this.' }),
       jsxs(Buttons, {
@@ -414,7 +423,13 @@ function OrganizerPage(props) {
     const changed = (out.executed || []).length
     const wrong = (out.verification || []).filter((v) => !v.ok)
     if (out.status === 'success') {
-      setNotice({ text: plural(changed, 'file') + ' moved and checked in ' + placeName(out.place) + '.' })
+      const inUse = inUseLine(out.skipped)
+      setNotice({
+        bad: Boolean(inUse),
+        text: changed ? plural(changed, 'file') + ' moved and checked in ' + placeName(out.place) + '.' : 'Nothing was changed.',
+        lines: inUse ? [inUse] : [],
+      })
+      if (!changed) return
       host.notify({ kind: 'info', message: 'Organizer: ' + plural(changed, 'file') + ' organized.' })
       return
     }

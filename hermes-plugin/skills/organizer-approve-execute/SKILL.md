@@ -17,6 +17,7 @@ Use `organizer_approve` then `organizer_execute`. The gates are the point; never
 - Never do any part of this with another tool: no renames, moves or deletes through a Drive connector or the terminal. They skip the approval prompt, and undo cannot reverse them.
 - If any item is missing, changed, renamed, or outside the approved folder, stop that item and report it. Do not execute the rest on a guess.
 - If a run stops partway, the error says how many files were already changed. Report that number, and do not re-run until the user has seen it.
+- If the result has a `warning`, an approved file was open in another program and was not moved. The others were. Tell the user which file, and do not move it another way.
 - On Drive, `inside` in the dry run says where the new folders go: the scanned folder, unless the user named another place. Pass `root_folder_id` only when they did.
 - With `place: "computer"` these are real files on the user's own computer. Name the folder when you ask for their yes, and leave `log_path` out: each folder has its own log.
 - Nothing is ever deleted. Every executed change is written to the execution log and verified live afterwards.

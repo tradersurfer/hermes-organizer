@@ -2,6 +2,8 @@
 
 ![Hermes Organizer, a community plugin for Hermes Agent](docs/images/cover.png)
 
+**Project website:** [Hermes Organizer](https://hermes-organizer-site.vercel.app) · [Source repository](https://github.com/tradersurfer/hermes-organizer)
+
 Finds the unnamed images piling up in your Downloads folder or Google Drive (`IMG_0042.jpg`, `attachment (9).jpg`, `Screenshot_2026-…`), works out what each one is, and proposes a clean name and folder. You approve the ones you want. It renames and moves exactly those, checks the result, and can put everything back.
 
 It runs as a [Hermes](https://github.com/NousResearch/hermes-agent) plugin with a live Desktop page, as an MCP server, or from the command line.
