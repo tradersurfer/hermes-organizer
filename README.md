@@ -49,7 +49,7 @@ You can also just ask, typed or by voice: "clean up my downloads". There are no 
 claude mcp add hermes-organizer -- python /path/to/hermes-organizer/run_mcp.py
 ```
 
-The same seven tools and the same gates. The two that can change files are marked, so the host can ask you first. Folders on your computer work right away. Google Drive needs Hermes's own sign-in, so it works only inside Hermes; over MCP there is the demo Drive (`ORGANIZER_DRIVE_CHANNEL=demo`).
+The same seven tools and the same gates. A real run or undo asks you through the host; if the host cannot ask, nothing moves. Folders on your computer work right away. Google Drive needs Hermes's own sign-in, so it works only inside Hermes; over MCP there is the demo Drive (`ORGANIZER_DRIVE_CHANNEL=demo`).
 
 ## Use it from the command line
 
@@ -74,6 +74,8 @@ cp proposals.json approvals.json
 .venv/bin/python run_execute.py --verify execution-log.jsonl
 .venv/bin/python run_execute.py --rollback execution-log.jsonl --execute
 ```
+
+A real `--execute` asks you to type `yes`, unless you pass `--yes` yourself. Dry-run stays the default.
 
 For a folder on your computer the log is `execution-log-local-<id>.jsonl`; the run prints its name.
 

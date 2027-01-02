@@ -81,6 +81,17 @@ def _escape_query_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
+def check_drive_id(folder_id: str) -> str:
+    """A Drive folder ID is letters, digits, ``_`` and ``-`` only.
+
+    Anything else is refused so a bad ID cannot break a query string.
+    """
+    if not isinstance(folder_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]+", folder_id):
+        raise ValueError(f"invalid Drive folder ID: {folder_id!r}")
+    return folder_id
+
+
 @dataclass
 class DriveFile:
     file_id: str
@@ -141,6 +152,7 @@ class DriveIndexer:
         limit=1 is complete: if a match exists, the first page
         holds it.
         """
+        check_drive_id(parent_id)
         q = (
             f"'{parent_id}' in parents and "
             f"name = '{_escape_query_value(name)}' and trashed=false"
@@ -160,8 +172,7 @@ class DriveIndexer:
         name collision counts whatever the file type is. Paginated
         to the end: a collision on a later page is still seen.
         """
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
-            raise ValueError(f"invalid Drive folder ID: {folder_id!r}")
+        check_drive_id(folder_id)
         return _fetch_all_pages(self._run, {
             "q": f"'{folder_id}' in parents and trashed=false",
             "fields": "files(id,name,mimeType,parents),nextPageToken",
@@ -178,8 +189,7 @@ class DriveIndexer:
         folder with more images than one page no longer silently
         drops the rest from the scan.
         """
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
-            raise ValueError(f"invalid Drive folder ID: {folder_id!r}")
+        check_drive_id(folder_id)
         files = _fetch_all_pages(self._run, {
             "q": f"'{folder_id}' in parents and mimeType contains 'image/' "
                  "and trashed=false",

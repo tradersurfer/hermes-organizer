@@ -65,6 +65,7 @@ from .indexer import (
     RateLimiter,
     _escape_query_value,
     _fetch_all_pages,
+    check_drive_id,
 )
 from .proposals import match_approvals, proposal_hash
 
@@ -209,6 +210,7 @@ class DriveWriter:
         limit=1 is complete: if a match exists, the first page
         holds it.
         """
+        check_drive_id(parent_id)
         q = (
             f"'{parent_id}' in parents and "
             f"name = '{_escape_query_value(name)}' and trashed=false"
@@ -227,6 +229,7 @@ class DriveWriter:
         Paginated to the end: a collision on a later page is still
         seen by _check_collision.
         """
+        check_drive_id(folder_id)
         return _fetch_all_pages(self._run, {
             "q": f"'{folder_id}' in parents and trashed=false",
             "fields": "files(id,name,mimeType,parents),nextPageToken",
@@ -310,6 +313,14 @@ def resolve_folder(drive: DriveWriter | DriveIndexer, path: str, root_id: str = 
     created: list[dict] = []
     would_create: list[str] = []
     prefix = "/"
+    # Local folder IDs are "root" or "dir-…" (base64url). Drive IDs use
+    # the same alphabet. Anything else is refused before a query is built.
+    if not isinstance(root_id, str) or not root_id:
+        raise ExecutionError(f"invalid folder ID: {root_id!r}")
+    try:
+        check_drive_id(root_id)
+    except ValueError as exc:
+        raise ExecutionError(str(exc)) from exc
     for segment in _split_folder_path(path):
         child = drive.find_child(parent_id, segment, DRIVE_FOLDER_MIME)
         if child is not None:
@@ -433,6 +444,11 @@ def plan(proposals_doc: dict, approvals_doc: dict, drive: DriveWriter,
         "new_folders": [],
     }
     if problems:
+        return result
+    try:
+        check_drive_id(root_folder_id)
+    except ValueError as exc:
+        result["refused"].append(str(exc))
         return result
     folders_seen: set[str] = set()
     targets_seen: dict[tuple[str, str], str] = {}

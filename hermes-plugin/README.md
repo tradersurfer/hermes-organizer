@@ -2,7 +2,7 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.4.1 (what changed: the repository's CHANGELOG).
+- **Version:** 0.4.2 (what changed: the repository's CHANGELOG).
 - **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
@@ -90,7 +90,7 @@ Each key goes only to its own provider: a redirect is refused before anything fo
 - **Approval is per file.** There is no approve-all, on any surface.
 - **Approval is for one exact proposal.** A new scan makes new proposals, and an old approval no longer matches.
 - **Execute and undo preview by default.** They write only with `execute: true`, and only a real `true` counts. On the page that is a preview, then a second click.
-- **You confirm every real run and every undo yourself.** In chat, Hermes's approval prompt shows each old name, new name and folder before anything moves. The agent cannot answer it. One yes covers one run, "always" included, and only if the files behind it have not changed since the prompt opened. A run of more than 25 files is split or done on the page, so no name is ever hidden. On the page, your own click is the yes.
+- **You confirm every real run and every undo yourself.** In chat, Hermes's approval prompt shows each old name, new name and folder before anything moves. The agent cannot answer it. One yes covers one run, "always" included, and only if the files behind it have not changed since the prompt opened. A run of more than 25 files is split or done on the page, so no name is ever hidden. On the page, your own click is the yes. Over MCP the host asks; if it cannot, the run is refused. On the command line the terminal asks, or you type `--yes` yourself.
 - **One run at a time.** A second one is refused, not queued.
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
