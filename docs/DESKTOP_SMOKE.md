@@ -14,7 +14,7 @@ Since 0.4.0 no setting comes from an environment variable inside Hermes, so the 
 
 - [ ] The Organizer page opens from the left menu with a "Demo Drive, no real files" badge and 10 files waiting.
 - [ ] Tick 3 files and press **Approve 3 files and preview**. The preview lists 3 files and their new folders. Nothing has moved: `demo-drive.json` still has all 10 in `demo-inbox`.
-- [ ] Press **Rename and move 3 files**, then the confirm button. A progress bar runs, then "3 files renamed, moved and checked in Drive".
+- [ ] Press **Rename and move 3 files**, then the confirm button. A progress bar runs, then "3 files moved and checked in Drive".
 - [ ] 7 files are still waiting. **Check against Drive** says 3 of 3 match.
 - [ ] **Undo…** lists 3 changes. Confirm it. All 10 are waiting again, 3 marked "Undone".
 - [ ] In chat, ask Hermes to approve 2 more files and run them. Hermes's approval prompt opens and lists both old names, new names and folders. Say no: nothing moves. Ask again and say yes: both move.

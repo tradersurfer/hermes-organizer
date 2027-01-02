@@ -157,6 +157,7 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
         "action": "propose-only (read-only scan)",
         "vision_mode": args.vision,
         **({"store": store} if store else {}),
+        **({"drive_root": args.folder} if args.folder else {}),
         "vision_used_count": sum(1 for r in results if r.vision_used),
         "files_scanned": len(results),
         "results": [r.model_dump() for r in results],
@@ -166,7 +167,8 @@ def _scan_once(args, vision, only_new: bool = False) -> int:
     if args.proposals:
         proposals_path = (args.proposals if not args.watch
                           else _stamped(args.proposals))
-        write_proposals(results, proposals_path, source=source, store=store)
+        write_proposals(results, proposals_path, source=source, store=store,
+                        drive_root=args.folder)
         print(f"Proposals file: {proposals_path} "
               "(approve by copying it to an approvals file and "
               "flipping approved to true; see run_execute.py --help)")

@@ -234,9 +234,12 @@ _LOCAL_MIME = {
 }
 
 
-def list_local_images(folder: str) -> list[DriveFile]:
+def list_local_images(folder: str, on_unsupported=None) -> list[DriveFile]:
     """Images and PDFs directly inside a local folder. Links and hidden
-    files are left out: a link's file lives somewhere else."""
+    files are left out: a link's file lives somewhere else.
+
+    ``on_unsupported(name)`` reports each file of a type this tool does
+    not read, so the caller can say what was not looked at."""
     out: list[DriveFile] = []
     for name in sorted(os.listdir(folder)):
         path = os.path.join(folder, name)
@@ -244,6 +247,8 @@ def list_local_images(folder: str) -> list[DriveFile]:
                 or not os.path.isfile(path)):
             continue
         if os.path.splitext(name)[1].lower() not in _LOCAL_MIME:
+            if on_unsupported is not None:
+                on_unsupported(name)
             continue
         st = os.stat(path)
         out.append(DriveFile(

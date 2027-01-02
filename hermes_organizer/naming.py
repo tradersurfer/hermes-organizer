@@ -1,5 +1,8 @@
 """Proposed filename + target folder builder (proposals only, v0.1).
 
+A file that already has a clear name keeps it (has_clear_name) and gets
+only a folder. Every other file gets a new name:
+
 Format: YYYY-MM-DD_<Subcategory>_<Topic>.<ext>
 - Date: first document date found in OCR text (MM/DD/YYYY, YYYY-MM-DD,
   "Oct 12, 2026"), skipping birth and expiry dates, else the file's
@@ -117,8 +120,14 @@ def _to_date(pattern: int, m: re.Match) -> datetime | None:
 
 
 def extract_date(text: str, fallback: datetime | None = None) -> datetime:
-    """The document's own date: the first one not labelled as a birth or
-    expiry date, else ``fallback`` (the file's modified time), else today.
+    """The document's own date, else ``fallback`` (the file's modified
+    time), else today."""
+    return document_date(text) or fallback or datetime.now()
+
+
+def document_date(text: str) -> datetime | None:
+    """The first date in the text not labelled as a birth or expiry date,
+    or None.
 
     A label belongs to the date it introduces: "DOB 01/15/1990 Issued
     03/02/2026" is dated 2026. A label right after a date counts too,
@@ -149,7 +158,7 @@ def extract_date(text: str, fallback: datetime | None = None) -> datetime:
         date = _to_date(idx, m)
         if date is not None:
             return date
-    return fallback or datetime.now()
+    return None
 
 
 # Words that describe what a file *shows* — garment, print, colour,
@@ -309,6 +318,95 @@ def propose_filename(
     filename = f"{date.strftime('%Y-%m-%d')}_{safe_sub}_{topic}{ext}"
     folder = RULES[subcategory]["folder"].format(year=date.strftime("%Y"))
     return filename, folder
+
+
+# Words in names that cameras, phones, browsers and apps give by themselves,
+# and words that say nothing about what a file is.
+_AUTO_WORDS = {
+    "img", "image", "images", "imagen", "dsc", "dscn", "dscf", "pxl",
+    "mvimg", "vid", "video", "photo", "photos", "pic", "pics", "picture",
+    "pictures", "camera", "burst", "screenshot", "screenshots", "screen",
+    "shot", "capture", "snip", "snipping", "scan", "scans", "scanned",
+    "scanner", "camscanner", "adobe", "genius", "whatsapp", "telegram",
+    "signal", "snapchat", "facebook", "messenger", "instagram", "received",
+    "chatgpt", "openai", "dall", "gemini", "midjourney", "generated",
+    "download", "downloads", "downloaded", "attachment", "attachments",
+    "unnamed", "untitled", "unknown", "unorganized", "file", "files",
+    "document", "doc", "docs", "page", "new", "copy", "edited", "edit",
+    "final", "temp", "tmp", "test", "default", "original", "clipboard",
+    "pasted", "paste", "maxresdefault", "hqdefault", "thumbnail", "thumb",
+    "snipaste", "annotation", "recording", "captura", "pantalla", "bild",
+    "bildschirmfoto", "dji", "gopr", "gopro", "microsoftteams", "teams",
+    "mceclip", "slide", "stock", "adobestock", "istockphoto", "pexels",
+    "unsplash", "shutterstock", "gettyimages",
+    "the", "and", "for", "with", "from", "this", "that", "jpg", "jpeg",
+    "png", "webp", "pdf", "heic", "january", "february", "march", "april",
+    "may", "june", "july", "august", "september", "october", "november",
+    "december", "sept", *_MONTHS,
+}
+# A camera or an app wrote the start of the name.
+_CAPTURE_NAME = re.compile(
+    r"\s*(?:copy of )?(?:img|dsc[nf]?|pxl|mvimg|scan(?:ned)?|camscanner|"
+    r"screen[ _-]?shots?|capture|fb_img|whatsapp|received|photo|image)"
+    r"(?![a-z])", re.I)
+# What kind of document it is, but not which one ("receipt", "tax").
+_KIND_WORDS = {
+    word for sub in RULES for word in re.findall(r"[a-z]+", sub.lower())
+} | {"receipts", "invoices", "bill", "contracts", "codes"}
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+def _name_words(stem: str) -> list[str]:
+    """The real words in a file name, lowercased. Pieces that look like an
+    ID ("a8f3c9d2", "GqXy1ZrXk") are not words."""
+    words: list[str] = []
+    for chunk in re.split(r"[\s_\-,()\[\]+&#@~=;]+", _UUID.sub(" ", stem)):
+        # Dots join package names: "com.example.android" is one piece.
+        if re.fullmatch(r"[a-z]\w*(?:\.\w+){2,}", chunk):
+            continue
+        for piece in chunk.replace(".", " ").split():
+            if re.fullmatch(r"[0-9a-fA-F]{8,}", piece):
+                continue
+            match = re.fullmatch(r"([^\W\d_]+)\d{0,4}", piece)
+            if match is None:
+                continue
+            letters = match[1]
+            if not letters.isascii():
+                if len(letters) >= 2:
+                    words.append(letters.lower())
+                continue
+            if letters.lower() in _AUTO_WORDS:  # "WhatsApp", "ChatGPT"
+                continue
+            parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", letters)
+            real = [p for p in parts if len(p) >= 3 and (
+                len(p) <= 5 or re.search(r"[aeiouy]", p, re.I))]
+            if sum(map(len, real)) * 2 > len(letters):
+                words.extend(p.lower() for p in real)
+    return words
+
+
+def has_clear_name(name: str) -> bool:
+    """Does this name already say what the file is?
+
+    True for a name a person gave ("kitchen remodel quote.pdf"). False for
+    one a camera, phone or app gave (IMG_0042, Screenshot 2026-11-11,
+    image (3), a random ID), and for one that only says what kind of
+    document it is ("receipt.png").
+    """
+    stem = os.path.splitext(name)[0]
+    words = _name_words(stem)
+    said = {w for w in words if w not in _AUTO_WORDS}
+    about = said - _KIND_WORDS
+    if _CAPTURE_NAME.match(stem):
+        # "Screenshot_20261111-113832_Chrome": the app added that word.
+        return bool(about) and sum(c.isdigit() for c in stem) < 8
+    if about:
+        return True
+    if not said:
+        return False
+    # "invoice 1042" and "property tax" say which one; "invoice (12)" does not.
+    numbered = re.search(r"\d{2,}", re.sub(r"\(\d+\)", " ", stem))
+    return len(said) >= 2 or numbered is not None
 
 
 def deduplicate_filenames(

@@ -136,13 +136,16 @@ def _card(result: dict, image_lookup: dict[str, str]) -> str:
         chips = ""
         if best_guess:
             chips += f'<span class="chip guess">best guess: {esc(str(best_guess))}</span>'
+        if vc.get("held_back"):
+            chips += f'<span class="chip">{esc(str(vc["held_back"]))}</span>'
         for sig in signals:
             chips += f'<span class="chip">{esc(str(sig))}</span>'
         if chips:
             parts.append(f'<div class="chips">{chips}</div>')
 
     if proposed:
-        parts.append(f'<div class="propose">{esc(str(proposed))} &rarr; {esc(folder)}</div>')
+        what = "Keeps its name" if proposed == name else esc(str(proposed))
+        parts.append(f'<div class="propose">{what} &rarr; {esc(folder)}</div>')
     else:
         parts.append('<div class="propose">Human review &mdash; no rename proposed '
                      f'&rarr; {esc(folder)}</div>')
