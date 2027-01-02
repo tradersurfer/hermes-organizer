@@ -825,6 +825,13 @@ def organizer_execute(args, **kwargs) -> str:
             "verification": report["verification"],
             "log_path": report["log_path"],
         }
+        in_use = _execution.in_use_names(report["skipped"])
+        if in_use:
+            out["warning"] = (
+                f"{len(in_use)} approved file(s) were open in another "
+                "program and were not moved: "
+                f"{', '.join(_shown(n) for n in in_use)}. Tell the user to "
+                "close them, then scan again and approve them.")
         bad = [v for v in report["verification"] if not v["ok"]]
         if bad:
             out["status"] = "error"

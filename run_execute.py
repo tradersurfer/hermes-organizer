@@ -269,8 +269,7 @@ def main() -> int:
                   "--rollback to undo.")
             return 1
         print("All executed files verified ok.")
-        in_use = [item["original_name"] for item in report["skipped"]
-                  if item["reason"] == execution.IN_USE_REASON]
+        in_use = execution.in_use_names(report["skipped"])
         if in_use:
             print(f"Partial: {len(in_use)} approved file(s) were in use by "
                   "another program and not moved: "

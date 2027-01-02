@@ -325,9 +325,11 @@ def test_the_pane_runs_it_and_says_computer_not_drive(api, tools, downloads):  #
     assert len(back["restored"]) == 2
 
 
-def test_a_locked_file_stops_the_run_and_the_rest_can_be_undone(
+def test_a_denied_rename_stops_the_run_and_the_rest_can_be_undone(
         tools, downloads, monkeypatch):
-    """Windows refuses to rename a file another program has open."""
+    """A plain "access denied" can be the whole folder, so the run stops.
+    A file that is only open elsewhere is skipped: see
+    test_locked_file_partial.py."""
     before = _tree(downloads)
     path, doc = _scan(tools, downloads)
     paths = _approve(tools, path, _all_ids(doc))

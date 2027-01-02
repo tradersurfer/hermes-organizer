@@ -27,6 +27,11 @@ class LocalFileError(ExecutionError):
     it, and the others are not affected."""
 
 
+class FileInUse(LocalFileError):
+    """Another program has this file open, so Windows would not rename it.
+    It is still where it was, under its old name."""
+
+
 class WriteScopeError(ExecutionError):
     """Drive refused the write (HTTP 403): the connected Drive token
     has no write scope. Reconnect Google Drive with write access."""

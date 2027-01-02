@@ -35,6 +35,7 @@ from .errors import (
     DriveTimeoutError,
     ExecutionError,
     FileChanged,
+    FileInUse,
     LocalFileError,
 )
 from .execution import DRIVE_FOLDER_MIME, DriveWriter
@@ -136,6 +137,16 @@ def _sha256(path: str) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _held_open(exc: OSError) -> bool:
+    """Did Windows refuse because another program has the file open?
+
+    Only its two answers that mean exactly that count: a sharing violation
+    (32) and a lock violation (33). A plain "access denied" can be the
+    folder's own permissions, which would stop every file, so it does not.
+    """
+    return getattr(exc, "winerror", None) in (32, 33)
 
 
 def _explain(exc: OSError) -> str:
@@ -501,7 +512,8 @@ class LocalWriter(DriveWriter):
                 else:
                     _rename_exclusive(source, target)
             except OSError as exc:
-                raise LocalFileError(
+                error = FileInUse if _held_open(exc) else LocalFileError
+                raise error(
                     f"{current!r} could not be moved: "
                     f"{_explain(exc)}") from exc
             self.write_calls += 1
