@@ -243,8 +243,15 @@ def test_a_linked_image_is_not_offered_for_moving(tools, downloads, tmp_path_fac
 
 
 def test_system_folders_are_look_but_do_not_touch(monkeypatch, tmp_path):
-    assert local_drive.why_not("/") and local_drive.why_not("/etc")
-    assert local_drive.why_not("/usr/share")
+    if os.name == "nt":
+        root = os.environ.get("SystemDrive", "C:") + "\\"
+        assert local_drive.why_not(root)
+        system = os.environ.get("SystemRoot")
+        if system:
+            assert local_drive.why_not(system)
+    else:
+        assert local_drive.why_not("/") and local_drive.why_not("/etc")
+        assert local_drive.why_not("/usr/share")
     home = tmp_path / "hermes"
     (home / "plugins").mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(home))

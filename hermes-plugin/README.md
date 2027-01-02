@@ -2,7 +2,7 @@
 
 Finds unnamed images in your Downloads folder or Google Drive, proposes a clean name and folder for each, and renames and moves only the ones you approve. Every change is checked afterwards and can be undone. Nothing is ever deleted.
 
-- **Version:** 0.4.2 (what changed: the repository's CHANGELOG).
+- **Version:** 0.5.0 (what changed: the repository's CHANGELOG).
 - **A live page in Hermes Desktop**, in the left menu: what needs your OK, what is approved, what is done, and progress while it runs.
 - **Seven tools** your agent can use: scan, propose, approve, execute, verify, rollback, report.
 - **Three skills** that teach it the safe order, and one Automation Blueprint that looks for new files on a schedule.
@@ -31,7 +31,11 @@ No Google account and no keys. Open the Organizer page and click **Scan my Downl
 
 In chat, Hermes shows you the plan and asks before anything moves: every real run and every undo opens Hermes's own approval prompt with each old name, new name and folder. Your agent cannot answer that prompt for you.
 
-- Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`.
+**Using Hermes Cloud?** "The computer Hermes runs on" is then a server, not your laptop. It cannot open `C:\Users\...`, and says so. Ask a Hermes that runs on the laptop, or scan a Google Drive folder.
+
+- Files stay inside the folder you scanned: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. The same goes for a Google Drive folder.
+- **A file that already has a clear name keeps it** and gets only a folder. `IMG_0042.jpg`, `Screenshot 2026-11-11.png` and `image (3).png` get a new name; `kitchen remodel quote.pdf` does not.
+- **A picture that is only about bitcoin or crypto** (news, a chart, a meme) goes to you for review. Only a real transaction, like a filled order or a receipt with a fee, is filed under Crypto Transactions.
 - A name that is taken is never overwritten.
 - A file you edited, replaced or moved since the scan is left alone.
 - **Undo** puts files back under their old names. The folders it made stay, empty. A file you edited after it moved is not put back.
@@ -54,6 +58,8 @@ In chat, Hermes shows you the plan and asks before anything moves: every real ru
 ## Connect Google Drive
 
 Hermes does the signing in. The plugin never sees your token.
+
+**Already connected Drive in Hermes?** That connector is a different sign-in. Hermes keeps one grant per plugin, and the Organizer cannot reuse the connector's. The Organizer has one sign-in of its own: after the Google client is in place, run `hermes auth add hermes-organizer:google-drive` once. Later Drive scans use that grant and do not ask again. If you would rather not set Drive up, scan a folder on your computer: that needs no sign-in at all.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, enable the **Google Drive API**, and create an OAuth client of type **Desktop app**. Add yourself as a test user on the consent screen. While the consent screen is in "Testing", Google ends the sign-in after 7 days; publish it to "In production" to stay signed in.
 2. Put the client in your Hermes `.env`:
@@ -89,7 +95,7 @@ Each key goes only to its own provider: a redirect is refused before anything fo
 - **Undo uses up the approval.** After an undo, the file waits for a new yes.
 - **The threshold is locked at 0.60.** The setting is shown so you can see it; changing it does nothing.
 
-An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md section 6 explains the limits.
+An approval ties to one whole operation by a hash: the file, its name and folder now, its new name and its new folder. If any of those change, it needs a new yes. The pass that allows a write names the exact changes it is good for. A refused undo is written to the log too. It does not stop a program that can already write files in your Hermes folder from writing an approvals file itself. The repository's ARCHITECTURE.md approval trust model explains the limits.
 
 **If you turn Hermes's approvals off** (`/yolo`, or `approvals.mode: off`), Hermes asks about nothing, this plugin included. Smart approvals still ask.
 
@@ -119,5 +125,6 @@ Outside Hermes (the command line, tests), `ORGANIZER_DATA_DIR` moves the data fo
 ## Limits
 
 - A scan covers the files directly in a folder, not the folders inside it.
-- Drive scans cover images, not PDFs.
+- Drive scans cover images, not PDFs, and read 10 unless you ask for more. The scan says how many are left.
+- Only PNG, JPG, WebP and (on your computer) PDF files are read. The scan names the others it found.
 - Against a remote Hermes, the live socket may be unavailable; the page then refreshes every 5 seconds.

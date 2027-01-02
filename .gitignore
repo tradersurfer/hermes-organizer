@@ -16,3 +16,19 @@ local-index-*.json
 mock_samples/*.png
 
 .DS_Store
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Internal agent handoffs, review briefs, and scratch notes.
+# These are working files, not part of the public project.
+*HANDOFF*
+*handoff*
+DEEPSEEK_*
+*_REVIEW_HANDOFF*
+*_review_handoff*

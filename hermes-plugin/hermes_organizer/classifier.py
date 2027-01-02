@@ -18,7 +18,12 @@ signals list, so signals never lie about what matched):
   "paid" never matches "unpaid", "irs" never matches "first".
 - long single words (len > 6, e.g. "agreement") -> plain substring, because
   OCR often jams words together ("SERVICEAGREEMENT" must still match).
-Regexes are pre-compiled once at import; filename signals stay substring.
+Regexes are pre-compiled once at import; filename signals stay substring,
+except the few that hide inside ordinary words (_WHOLE_WORD_SIGNALS).
+
+Crypto Transaction needs one thing more: details of a real transaction
+(see shows_transaction). News, charts and memes use the same words, and
+the owner chose on 2026-12-30 that those go to a person.
 """
 from __future__ import annotations
 
@@ -74,13 +79,99 @@ def _score_text(lowered_texts: list[str]) -> dict[str, float]:
     return scores
 
 
+# Filename signals that also sit inside ordinary words: "nda" in Monday,
+# standard and calendar, "w2" in new2, "deed" in indeed. These count only as
+# a word of their own.
+_WHOLE_WORD_SIGNALS = {
+    p: re.compile(r"(?<![a-z0-9])" + p + r"s?(?![a-z0-9])")
+    for p in ("nda", "w2", "deed")
+}
+
+
+def _filename_has(pattern: str, name: str) -> bool:
+    """One check for scoring and for the signals list."""
+    whole = _WHOLE_WORD_SIGNALS.get(pattern)
+    if whole is None:
+        return pattern in name.lower()
+    # "MutualNDA.pdf" -> "Mutual NDA.pdf"
+    return whole.search(_CAMEL_SPLIT.sub(" ", name).lower()) is not None
+
+
 def _score_filename(name: str) -> dict[str, float]:
-    lowered = name.lower()
     scores: dict[str, float] = {}
     for pattern, sub, weight in FILENAME_SIGNALS:
-        if pattern in lowered:
+        if _filename_has(pattern, name):
             scores[sub] = scores.get(sub, 0.0) + weight
     return scores
+
+
+# ---------------------------------------------------------- transactions
+#
+# What tells a transaction from a picture about crypto. OCR drops spaces, so
+# they are optional between words.
+_AMOUNT = (r"(?:[$€£₿]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?"
+           r"(?:btc|eth|sats?|usdt|usdc|bitcoin|sol|xrp|ltc|doge)\b)")
+
+# One of these is enough.
+_ORDER_DONE = re.compile(
+    r"(?<!executive)(?<!executive )order\s*(?:(?:has\s*been|was|is)\s*)?(?:filled|executed|completed?\b)")
+_YOUR_ORDER = re.compile(
+    r"your\s*(?:[a-z]+\s+){0,2}?(?:order|purchase|trade|withdrawal|deposit|"
+    r"transfer|payment|transaction).{0,80}?"
+    r"(?:filled|completed?\b|confirmed|successful|processed)")
+_REFERENCE = re.compile(
+    r"(?:transaction|txn?|order|trade|transfer|payment|confirmation|reference)"
+    r"\s*(?:id|hash|number|no\.?|code)\s*[:#]?\s*"
+    r"(?=[a-z\-]*\d)[0-9a-z][0-9a-z\-]{5,}")
+_YOU_DID = re.compile(
+    r"\byou(?:\s*have|'ve)?\s*(?:just\s*)?(?:bought|sold|sent|received|"
+    r"purchased|converted|withdrew|deposited)\s*.{0,12}?" + _AMOUNT)
+# "If you bought $100 of bitcoin in 2010" is a story, not a receipt.
+_STORY_BEFORE = re.compile(
+    r"\b(?:if|when|had|imagine|wish|once|before|after|until|unless|could|"
+    r"should|would|have|did)\b[^.!?\n]{0,25}$")
+_STORY_AFTER = re.compile(r"^[^.!?]{0,40}\b(?:in|since|back)\s+(?:19|20)\d\d\b")
+
+# Labels a receipt has. News can hold one of them, so it takes two.
+_RECEIPT_LABELS = [re.compile(p) for p in (
+    r"\bfee\s*[:\-]?\s*" + _AMOUNT,
+    r"\bstatus\s*[:\-]?\s*(?:completed?|confirmed|filled|settled|success|pending)",
+    r"\b\d+\s*(?:/\s*\d+\s*)?confirmations?\b",
+    r"\border\s*type\b|\b(?:limit|market)\s*(?:buy|sell(?!\s*-?\s*off))\b",
+    r"\b(?:exchange\s*rate|average\s*price|price\s*per\s*(?:coin|btc|bitcoin))"
+    r"\s*[:\-]?\s*(?:of\s*)?" + _AMOUNT,
+    r"\bpayment\s*method\b",
+    r"\b(?:bc1[a-z0-9]{8,}|0x[0-9a-f]{8,})",
+    r"(?:^|\s)[+\-−]\s?\d+\.\d{3,}\s?(?:btc|eth|sol|xrp|ltc|doge)\b",
+)]
+
+
+def shows_transaction(lowered_texts: list[str]) -> bool:
+    """Does the text hold details of one real crypto transaction?
+
+    An order that was filled, a reference number, "you sent 0.01 BTC", or
+    two labels from a receipt (a fee, a status, confirmations...). Words
+    about bitcoin, a price, or news of someone else's purchase do not count.
+    """
+    for text in lowered_texts:
+        if _ORDER_DONE.search(text) or _REFERENCE.search(text):
+            return True
+        for m in _YOUR_ORDER.finditer(text):
+            if re.search(_AMOUNT, text[m.start():m.end() + 60]):
+                return True
+        for m in _YOU_DID.finditer(text):
+            if not (_STORY_BEFORE.search(text[:m.start()])
+                    or _STORY_AFTER.search(text[m.end():])):
+                return True
+        if sum(1 for label in _RECEIPT_LABELS if label.search(text)) >= 2:
+            return True
+    return False
+
+
+# The most that words about crypto count for without a transaction: a hint
+# for the person who looks at it, never enough to file it.
+_TOPIC_ONLY_SCORE = 4.0
+NO_TRANSACTION = "It is about crypto, but shows no actual transaction"
 
 
 def classify(original_name: str, extracted_text: str) -> VisualClassification:
@@ -103,7 +194,7 @@ def classify(original_name: str, extracted_text: str) -> VisualClassification:
             if _keyword_matches(keyword, sub, lowered_texts):
                 signals.append(f"text:{keyword}")
     for pattern, sub, _ in FILENAME_SIGNALS:
-        if pattern in original_name.lower():
+        if _filename_has(pattern, original_name):
             signals.append(f"filename:{pattern}")
 
     if not combined:
@@ -117,6 +208,10 @@ def classify(original_name: str, extracted_text: str) -> VisualClassification:
 
     best_sub = max(combined, key=lambda s: combined[s])
     best_score = combined[best_sub]
+    held_back = None
+    if (best_sub == "Crypto Transaction" and best_score > _TOPIC_ONLY_SCORE
+            and not shows_transaction(lowered_texts)):
+        best_score, held_back = _TOPIC_ONLY_SCORE, NO_TRANSACTION
     # Diminishing-returns curve: 3 pts -> 0.50, 6 pts -> 0.67, 9 pts -> 0.75,
     # 12 pts -> 0.80. A bare filename hint alone stays under threshold.
     confidence = round(best_score / (best_score + 3.0), 3)
@@ -129,6 +224,7 @@ def classify(original_name: str, extracted_text: str) -> VisualClassification:
             confidence=confidence,
             signals=signals,
             best_guess=best_sub,
+            held_back=held_back,
         )
     return VisualClassification(
         category=category,

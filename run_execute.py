@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI: execute approved Hermes Organizer proposals (v0.7.0).
+"""CLI: execute approved Hermes Organizer proposals (v0.5.0).
 
 Default is DRY-RUN: prints exactly what would happen (rename X -> Y,
 move A -> B, folders that would be created) with zero
@@ -13,7 +13,7 @@ Usage:
 
   #    or a folder on this computer: python run_scan.py --dir <folder> ...
 
-  # 2. Approve: copy proposals to approvals and flip approved to true
+  # 2. Approve: copy proposals to approvals and set approved to true
   #    on the entries you accept. Do not edit filenames or folders —
   #    the proposal hash catches that and the run is refused.
   cp sample_reports/proposals.json sample_reports/approvals.json
@@ -36,6 +36,9 @@ Usage:
 
 Exit codes: 0 ok; 1 refused (gates, hash mismatch, collision,
 verification mismatch) or error; 2 bad arguments / unreadable files.
+A real run is also 1 when it is partial: an approved file was in use
+by another program, so it was skipped (nothing changed for it) while
+the other approved files were moved and verified.
 Nothing is ever deleted. The scan path (run_scan.py) never writes.
 """
 from __future__ import annotations
@@ -47,7 +50,21 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from hermes_organizer import execution, local_drive, workspace  # noqa: E402
-from hermes_organizer.proposals import load_approvals, load_proposals  # noqa: E402
+from hermes_organizer.proposals import (  # noqa: E402
+    load_approvals, load_proposals, root_for)
+
+
+def _place_name(drive, folder_id) -> str:
+    """A folder a person can open. Local IDs stay in the log file."""
+    if isinstance(folder_id, (list, tuple)):
+        return ", ".join(_place_name(drive, item) for item in folder_id)
+    store = getattr(drive, "store", None)
+    if store and isinstance(folder_id, str):
+        try:
+            return local_drive.folder_path(store["root"], folder_id)
+        except Exception:  # noqa: BLE001 - printing must not hide the run
+            return str(folder_id)
+    return str(folder_id)
 
 
 def _print_plan(planned: dict) -> None:
@@ -63,12 +80,16 @@ def _print_plan(planned: dict) -> None:
     for folder in planned["new_folders"]:
         print(f"  create folder: {folder}")
     for item in planned["skipped"]:
+        if item["reason"] == execution.IN_USE_REASON:
+            print(f"  SKIPPED (file is in use): {item['original_name']} "
+                  "— nothing changed for it")
+            continue
         print(f"  skip: {item['original_name']!r} ({item['reason']})")
     if not planned["refused"] and not planned["steps"]:
         print("  (nothing to do — every file is skipped)")
 
 
-def _print_verification(verification: list[dict], place: str) -> int:
+def _print_verification(verification: list[dict], drive) -> int:
     bad = 0
     for entry in verification:
         status = "ok" if entry["ok"] else "MISMATCH"
@@ -76,8 +97,8 @@ def _print_verification(verification: list[dict], place: str) -> int:
             bad += 1
         print(
             f"  [{status}] {entry['expected_name']!r}: "
-            f"{place} now shows {entry['actual_name']!r} in "
-            f"{entry['actual_parents']}"
+            f"{drive.place} now shows {entry['actual_name']!r} in "
+            f"{_place_name(drive, entry['actual_parents'])}"
         )
     return bad
 
@@ -99,7 +120,7 @@ def _human_confirmed(args, what: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Hermes Organizer v0.7.0 — execute approved proposals"
+        description="Hermes Organizer v0.5.0 — execute approved proposals"
     )
     ap.add_argument("--proposals", default=None,
                     help="Proposals file from run_scan.py --proposals")
@@ -119,9 +140,10 @@ def main() -> int:
     ap.add_argument("--log", default=None,
                     help="Execution log path (default execution-log.jsonl, "
                     "or one per folder for files on this computer)")
-    ap.add_argument("--root", default="root",
-                    help="Drive folder ID the target paths resolve from "
-                    "(default: root = My Drive)")
+    ap.add_argument("--root", default=None,
+                    help="Drive folder ID to make the new folders in; 'root' "
+                    "is the top of My Drive. Default: the folder that was "
+                    "scanned, or My Drive for an older proposals file")
     args = ap.parse_args()
 
     if args.verify:
@@ -133,7 +155,7 @@ def main() -> int:
             print(f"ERROR: cannot verify {args.verify}: {exc}", file=sys.stderr)
             return 2
         print(f"Verification of {args.verify}:")
-        bad = _print_verification(verification, drive.place)
+        bad = _print_verification(verification, drive)
         print(f"{len(verification) - bad}/{len(verification)} verified ok.")
         return 1 if bad else 0
 
@@ -158,14 +180,21 @@ def main() -> int:
         except OSError as exc:
             print(f"ERROR: cannot read {args.rollback}: {exc}", file=sys.stderr)
             return 2
-        if report.get("refused"):
-            for problem in report["refused"]:
-                print(f"REFUSED: {problem}")
+        if not args.execute:
+            print("Dry-run — nothing was restored:")
             for item in report.get("would_restore", []):
                 print(
                     f"  would restore: {item['file_id']} -> "
-                    f"{item['restore_name']!r} in {item['restore_parent_ids']}"
+                    f"{item['restore_name']!r} in "
+                    f"{_place_name(drive, item['restore_parent_ids'])}"
                 )
+            if not report.get("would_restore"):
+                print("  (nothing to restore)")
+            print("\nRe-run with --execute to put these files back.")
+            return 0
+        if report.get("refused"):
+            for problem in report["refused"]:
+                print(f"REFUSED: {problem}")
             return 1
         for item in report["restored"]:
             print(
@@ -193,6 +222,7 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
+    root = root_for(proposals_doc, args.root)
     log_path = args.log or (
         local_drive.log_name(drive.store["root"]) if drive.store
         else workspace.DEFAULT_LOG)
@@ -210,7 +240,7 @@ def main() -> int:
             report = execution.execute(
                 proposals_doc, approvals_doc, drive, log_path,
                 execute=True, write_token=token,
-                root_folder_id=args.root,
+                root_folder_id=root,
             )
         except execution.ExecutionError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -218,26 +248,40 @@ def main() -> int:
         for record in report["executed"]:
             print(
                 f"  executed: {record['original_name']!r} -> "
-                f"{record['new_name']!r} in {record['new_parent_ids']}"
+                f"{record['new_name']!r} in "
+                f"{_place_name(drive, record['new_parent_ids'])}"
             )
         for folder_id in report["folders_created"]:
-            print(f"  created folder: {folder_id}")
+            print(f"  created folder: {_place_name(drive, folder_id)}")
         for item in report["skipped"]:
+            if item["reason"] == execution.IN_USE_REASON:
+                print(f"  SKIPPED (file is in use): {item['original_name']} "
+                      "— nothing changed for it")
+                continue
             print(f"  skip: {item['original_name']!r} ({item['reason']})")
         print(f"\nExecuted {len(report['executed'])} file(s). "
               f"Log: {log_path}")
         print(f"Verification (read again from {drive.place}):")
-        bad = _print_verification(report["verification"], drive.place)
+        bad = _print_verification(report["verification"], drive)
         if bad:
             print(f"WARNING: {bad} file(s) did not verify — see above. "
                   "The log still records what was attempted; use "
                   "--rollback to undo.")
             return 1
         print("All executed files verified ok.")
+        in_use = [item["original_name"] for item in report["skipped"]
+                  if item["reason"] == execution.IN_USE_REASON]
+        if in_use:
+            print(f"Partial: {len(in_use)} approved file(s) were in use by "
+                  "another program and not moved: "
+                  + ", ".join(repr(n) for n in in_use)
+                  + ". Close whatever has them open, scan again and "
+                  "approve them to move them.")
+            return 1
         return 0
 
     planned = execution.plan(
-        proposals_doc, approvals_doc, drive, root_folder_id=args.root
+        proposals_doc, approvals_doc, drive, root_folder_id=root
     )
     print("Dry-run — nothing was renamed, moved, or created:")
     _print_plan(planned)

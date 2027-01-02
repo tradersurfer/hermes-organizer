@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.5.0 (2026-12-30)
+
+From a real test run on Hermes Cloud on 2026-12-29.
+
+### What files are called and where they go
+
+- **A picture that is only about crypto is no longer filed as a Crypto Transaction.** It takes a real one: a filled order, a transaction ID, "you sent 0.01 BTC", or two lines of a receipt such as a fee and a status. News, charts and memes go to human review, with the reason. The 0.60 threshold is unchanged.
+- **A file with a clear name keeps it** and gets only a folder. Names from cameras, phones and apps (`IMG_0042`, `Screenshot 2026-11-11`, `image (3)`, random IDs), and names that only say the kind of document (`receipt.png`), still get a new one.
+- **Files from a Google Drive folder stay inside it.** The new folders used to be made at the top of My Drive. The approval prompt and the preview say where they go. `root_folder_id` (or `--root`) still picks another place, and `root` is the top of My Drive. Proposals from an older version still go to My Drive.
+- An approval no longer matches if the proposals now name another Drive folder.
+- Fixed: "nda", "w2" and "deed" in a file name counted inside ordinary words, so "Monday" and "standard" pointed to Contract.
+
+### What a scan tells you
+
+- **A scan says what it did not look at.** Files of a type it does not read (AVIF, video, code) are counted and named. Before, they were dropped without a word.
+- **A Drive scan says when its limit left files out.** It takes 10 unless told otherwise, and used to stop there silently.
+- **A look-only scan cannot be approved.** The page shows why instead of tick boxes that lead to a refusal, and no longer calls the place Drive.
+- **A Windows path on a hosted Hermes gets a real answer:** the folder is on another computer. It used to say "give a full path" to someone who just had.
+- **The agent is told, in the skills and the tool itself,** to scan the folder the user named, not a look-alike or copies, and never to rename, move or delete with another tool.
+- **When Drive is not signed in for the Organizer,** the agent now explains that Hermes's own Drive connector is a separate sign-in, gives the user the two ways on, and is told not to look for another key or token.
+- **The agent is told to stay with the Organizer's tools:** not to read the plugin's code, Hermes's data folder or its sign-in files.
+- The page says when the date in a new name is only when the file was saved, and when a file has the same contents as another.
+- **The command line says what a scan left out**, the same way the plugin does: unread types, unreadable files, nested leftovers, hidden files, skipped links, and Drive or local limits.
+- **The Organizer page shows `not_read` and `not_scanned`**, not only the tool JSON.
+- **A case-only name clash gets `_2` at scan time**, using the same case-folded key the local executor uses, so one clash no longer freezes the whole run.
+- **Month-year dates such as `October 2026` are read** from the document.
+
+### Command line and first run
+
+- A missing or bad folder prints one sentence and how to pass `--dir`, not a traceback.
+- A CLI run moves only the approved files. Unapproved files are skipped.
+- After execute and verify, local folders are printed as real paths, not `dir-...` ids.
+- An undo preview is a dry-run: it does not say REFUSED, and it exits 0.
+- A look-only CLI scan writes `look_only` in the proposals file and does not invite approval.
+- Held-back reasons and duplicates show on the CLI.
+- OCR text is not printed unless `--verbose` is set. Durable reports keep a short excerpt only.
+- `--help` matches the current 0.4.x version. An empty folder says what to try next. The cover no longer says LIVE PANE.
+- **A file another program has open no longer stops the other approved files.** On Windows, a file held with a lock could not be read before the run, and the whole batch was refused with `Execution refused:`. Now that file is skipped and the preview and the run both say `SKIPPED (file is in use): <name> — nothing changed for it`. The other approved files move, are checked afterwards, and are written to the execution log, so undo still puts them back. A real run that skipped a file this way exits 1, to show it was partial. Other read errors still refuse the whole run, as before.
+
+### Drive sign-in and private folders
+
+- Drive still needs the Organizer's own Hermes sign-in. The docs and the agent now say that this is one sign-in, done once with `hermes auth add hermes-organizer:google-drive`. A Drive connector already in Hermes is a different grant and cannot be reused.
+- Scans and report image folders stay out of the plugin's install folder and its data folder. The skills say so.
+
+### Tests
+
+- GitHub Actions runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on Python 3.12 on Windows.
+- Two tests that failed on Windows now behave there: the data-folder link test skips when Windows will not create a link without extra rights, and the redirect test checks that the redirect target never receives the key, even if Windows drops the connection before the refusal arrives.
+
+### Public repository
+
+- Removed internal agent handoff and planning notes from the public tree.
+- Added CONTRIBUTING.md and SECURITY.md.
+- `.gitignore` now keeps handoff and review briefs, and local secret files, out of the repository.
+
 ## 0.4.2
 
 Security fixes. Nothing changes in how files are read, named, or approved.

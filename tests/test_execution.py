@@ -209,7 +209,7 @@ def test_execute_refuses_without_write_token(monkeypatch, tmp_path):
 def test_execute_refuses_unapproved_entry(monkeypatch, tmp_path):
     fake = _drive(monkeypatch)
     doc = _proposals_doc([_entry()])  # approved stays False
-    with pytest.raises(GateRefused, match="not approved"):
+    with pytest.raises(GateRefused, match="nothing approved"):
         execution_mod.execute(doc, doc, DriveWriter(),
                               str(tmp_path / "log.jsonl"), execute=True, write_token=token_for(doc))
     assert fake.writes == []
@@ -367,7 +367,7 @@ def test_rollback_dry_run_makes_no_writes(monkeypatch, tmp_path):
                           log_path, execute=True, write_token=token_for(doc))
     writes_after_execute = len(fake.writes)
     report = execution_mod.rollback(log_path, DriveWriter(), execute=False)
-    assert report["refused"]  # dry-run refusal message
+    assert report["refused"] == []  # dry-run is not a refusal
     assert len(report["would_restore"]) == 1
     assert report["would_restore"][0]["restore_name"] == ORIGINAL_NAME
     assert len(fake.writes) == writes_after_execute

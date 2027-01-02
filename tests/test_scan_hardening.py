@@ -79,9 +79,11 @@ def test_an_unreadable_file_is_reported_not_swallowed(tmp_path):
 
 
 def test_scan_tool_fails_loudly_when_nothing_could_be_read(tmp_path):
-    (tmp_path / "broken.png").write_bytes(b"not an image")
+    folder = tmp_path / "in"
+    folder.mkdir()
+    (folder / "broken.png").write_bytes(b"not an image")
     out = _call(_load_plugin().tools, "organizer_scan", {
-        "folder": str(tmp_path), "vision": "off",
+        "folder": str(folder), "vision": "off",
         "proposals_path": str(tmp_path / "p.json")})
     assert out["status"] == "error"
     assert "1 file(s) could not be read" in out["error"]
@@ -95,15 +97,19 @@ def test_scan_tool_missing_folder_is_an_error(tmp_path):
 
 
 def test_scan_tool_sends_the_agent_an_excerpt_only(tmp_path, monkeypatch):
-    shutil.copy(RECEIPT, tmp_path / "a.png")
+    folder = tmp_path / "in"
+    folder.mkdir()
+    shutil.copy(RECEIPT, folder / "a.png")
     long_text = "receipt total subtotal cashier " * 30
     monkeypatch.setattr(watcher, "extract_text", lambda p, o: OcrResult(
         long_text, "stub", len(long_text)))
     out = _call(_load_plugin().tools, "organizer_scan", {
-        "folder": str(tmp_path), "vision": "off",
+        "folder": str(folder), "vision": "off",
         "report_path": str(tmp_path / "scan.json")})
     assert len(out["results"][0]["extracted_text"]) <= 161
-    assert long_text[:600] in (tmp_path / "scan.json").read_text()
+    saved = (tmp_path / "scan.json").read_text()
+    assert long_text[:600] not in saved
+    assert long_text[:160] in saved
 
 
 # --- the vision allowance runs out mid-batch ---
@@ -296,7 +302,10 @@ def test_a_link_out_of_the_data_folder_is_refused(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
     (tmp_path / "hermes").mkdir()
-    os.symlink(tmp_path / "hermes", data / "out")
+    try:
+        os.symlink(tmp_path / "hermes", data / "out", target_is_directory=True)
+    except OSError:
+        pytest.skip("links need extra rights here")
     monkeypatch.setenv("ORGANIZER_DATA_DIR", str(data))
     with pytest.raises(workspace.OutsideDataFolder):
         workspace.resolve("out/config.yaml")

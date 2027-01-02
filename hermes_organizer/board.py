@@ -109,6 +109,9 @@ def build_board(proposals_doc: dict, approvals_docs: list[dict],
             "target_folder_path": entry.get("target_folder_path"),
             "subcategory": entry.get("subcategory"),
             "confidence": entry.get("confidence"),
+            "date_from": entry.get("date_from"),
+            "held_back": entry.get("held_back"),
+            "duplicate_of": entry.get("duplicate_of"),
             "status": status,
         })
     return {"rows": rows, "counts": counts}

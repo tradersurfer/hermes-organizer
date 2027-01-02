@@ -171,6 +171,43 @@ def named_folder(said: str) -> str:
     return os.path.abspath(os.path.expanduser(said))
 
 
+_WINDOWS_PATH = re.compile(r"\s*(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def private_scan_reason(folder: str, plugin_dir: str | None = None) -> str | None:
+    """Why a scan must stay out of this folder, or None.
+
+    The plugin's install folder and its data folder are not user files.
+    Scanning them, or pointing a tool at them, is how an agent wanders
+    into the Organizer's own code and Hermes's stored scans.
+    """
+    real = os.path.realpath(folder)
+    data_roots = {os.path.realpath(data_dir()), os.path.realpath(base_dir())}
+    hermes_data = _hermes_data_dir()
+    if hermes_data:
+        data_roots.add(os.path.realpath(hermes_data))
+    # The data folder itself, and everything inside a dedicated Hermes
+    # plugin-data folder, is off limits. A CLI data dir that happens to be
+    # the working directory must not block scanning a Downloads folder
+    # that sits beside the reports.
+    if real in data_roots:
+        return ("that is the Organizer's own data folder, not a "
+                "folder of your files")
+    if hermes_data and _inside(real, os.path.realpath(hermes_data)):
+        return ("that is the Organizer's own data folder, not a "
+                "folder of your files")
+    if plugin_dir and _inside(real, os.path.realpath(plugin_dir)):
+        return ("that is the Organizer plugin's own folder, not a "
+                "folder of your files")
+    return None
+
+
+def on_another_computer(said: str) -> bool:
+    """True for a Windows path when Hermes does not run on Windows: the
+    folder is on the user's computer and Hermes is somewhere else."""
+    return os.name != "nt" and _WINDOWS_PATH.match(said) is not None
+
+
 def stamp() -> str:
     """Sortable timestamp for generated file names."""
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:-3]

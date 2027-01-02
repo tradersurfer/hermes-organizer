@@ -64,10 +64,12 @@ try:
         from hermes_organizer.ocr import VisionBridge  # noqa: E402
         from hermes_organizer.proposals import (  # noqa: E402
             build_approvals, load_approvals, load_proposals,
-            match_approvals, subset_proposals, write_proposals)
+            match_approvals, root_for, subset_proposals,
+            write_proposals)
         from hermes_organizer.report import (  # noqa: E402
             build_image_lookup, render_html)
-        from hermes_organizer.schemas import OrganizerResult  # noqa: E402
+        from hermes_organizer.schemas import (  # noqa: E402
+            OrganizerResult, durable_result)
         from hermes_organizer.watcher import (  # noqa: E402
             scan_drive_sample, scan_local_folder)
     else:
@@ -80,9 +82,10 @@ try:
         from .hermes_organizer.ocr import VisionBridge
         from .hermes_organizer.proposals import (
             build_approvals, load_approvals, load_proposals,
-            match_approvals, subset_proposals, write_proposals)
+            match_approvals, root_for, subset_proposals,
+            write_proposals)
         from .hermes_organizer.report import build_image_lookup, render_html
-        from .hermes_organizer.schemas import OrganizerResult
+        from .hermes_organizer.schemas import OrganizerResult, durable_result
         from .hermes_organizer.watcher import (
             scan_drive_sample, scan_local_folder)
 
@@ -170,6 +173,22 @@ def _where(store: dict | None) -> dict:
     return {"place": "drive"}
 
 
+def _stays_put(entries: list[dict], root: str) -> bool:
+    """Do these Drive files end up inside the folder they are in now? The
+    run refuses a file that is no longer in its ``source_folder_ids``."""
+    return root != "root" and bool(entries) and all(
+        root in (e.get("source_folder_ids") or []) for e in entries)
+
+
+def _inside(doc: dict, root: str) -> dict:
+    """Where on Drive a plan's folders are, for the page and the agent."""
+    if doc.get("store"):
+        return {}
+    entries = [e for e in doc["proposals"] if e.get("proposed_filename")]
+    return {"inside": "scanned folder" if _stays_put(entries, root)
+            else "My Drive" if root == "root" else f"folder ID {root}"}
+
+
 def _vision_bridge():
     """Build a VisionBridge, or return (None, note) when unusable.
 
@@ -210,7 +229,14 @@ def _results_summary(results) -> dict:
     }
 
 
-def _scan_warning(summary: dict, skipped: list[dict]) -> str | None:
+# How many names of unread files the agent and the page get. The scan report
+# keeps them all.
+_NAMES_SHOWN = 20
+
+
+def _scan_warning(summary: dict, skipped: list[dict],
+                  not_read: list[str] = (), left_out: int = 0,
+                  reads: str = "") -> str | None:
     """Plain words for a scan that did less than it was asked to."""
     limited = summary["vision_skipped_daily_limit"]
     errors = summary["vision_skipped_errors"]
@@ -219,6 +245,14 @@ def _scan_warning(summary: dict, skipped: list[dict]) -> str | None:
         reasons = sorted({s["reason"] for s in skipped})
         parts.append(f"{len(skipped)} file(s) could not be read and are not "
                      f"in the results: {'; '.join(reasons[:3])}.")
+    if not_read:
+        names = ", ".join(_shown(n) for n in not_read[:3])
+        more = f" and {len(not_read) - 3} more" if len(not_read) > 3 else ""
+        parts.append(f"{len(not_read)} file(s) were not looked at: "
+                     f"{names}{more}.")
+    if left_out:
+        parts.append(f"{left_out} more file(s) were left for another scan, "
+                     "because this one had a limit.")
     if limited:
         parts.append(
             f"The vision provider's free daily allowance ran out: {limited} "
@@ -312,6 +346,10 @@ def _digest(*parts) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
+def _keeps_name(entry: dict) -> bool:
+    return entry["proposed_filename"] == entry["original_name"]
+
+
 def _describe_run(proposals_doc: dict, approvals_doc: dict,
                   args: dict) -> tuple[list[str], str, str]:
     """(lines, digest, place) for a real organizer_execute call.
@@ -324,14 +362,17 @@ def _describe_run(proposals_doc: dict, approvals_doc: dict,
     if problems:
         raise ValueError(" ".join(problems))
     store = proposals_doc.get("store")
-    root = args.get("root_folder_id", "root")
+    root = root_for(proposals_doc, args.get("root_folder_id"))
     place = f"in {_shown(store['root'])} on this computer" if store \
         else "in Google Drive"
     if not store and root != "root":
-        place += f", inside the folder with ID {_shown(root)}"
-    lines = [f"{_shown(e['original_name'])} -> "
-             f"{_shown(e['proposed_filename'])} "
-             f"(into {_shown(e['target_folder_path'])})" for e in entries]
+        place += (", inside the folder they are in now (ID "
+                  f"{_shown(root)})" if _stays_put(entries, root)
+                  else f", inside the folder with ID {_shown(root)}")
+    lines = [(f"{_shown(e['original_name'])} keeps its name "
+              if _keeps_name(e) else f"{_shown(e['original_name'])} -> "
+              f"{_shown(e['proposed_filename'])} ")
+             + f"(into {_shown(e['target_folder_path'])})" for e in entries]
     return lines, _digest(place, [
         [e["file_id"], e["original_name"], e["proposed_filename"],
          e["target_folder_path"], e.get("source_folder_ids")]
@@ -388,10 +429,12 @@ def approval_request(tool_name, args) -> dict | None:
 
     try:
         if name == "organizer_execute":
+            doc = load_proposals(_path(args, "proposals_path"))
             lines, digest, place = _describe_run(
-                load_proposals(_path(args, "proposals_path")),
-                load_approvals(_path(args, "approvals_path")), args)
-            what = "rename and move"
+                doc, load_approvals(_path(args, "approvals_path")), args)
+            what = ("move" if all(_keeps_name(e) for e in doc["proposals"]
+                                  if e.get("proposed_filename"))
+                    else "rename and move")
         else:
             lines, digest, place = _describe_undo(
                 _execution.load_log(_path(args, "log_path")))
@@ -446,12 +489,26 @@ def organizer_scan(args, **kwargs) -> str:
         if folder:
             said, folder = folder, workspace.named_folder(folder)
             local_drive.refuse_in_demo()
+            if workspace.on_another_computer(said):
+                return _err(
+                    f"{said!r} is a folder on a Windows computer, and this "
+                    "Hermes runs on another machine, so it cannot open it. "
+                    "Tell the user that and ask what they want. They can "
+                    "ask a Hermes that runs on that computer, or name a "
+                    "Google Drive folder. Do not pick a folder with the "
+                    "same name yourself, and do not copy files here to "
+                    "scan them.")
             if not os.path.isdir(folder):
                 return _err(
                     f"There is no folder {said!r}. Name Downloads, Desktop, "
                     "Documents or Pictures, or give a full path. If the user "
                     "spoke, it may be misheard ('dry' for 'Drive'): ask "
                     "which folder they mean.")
+            private = workspace.private_scan_reason(folder, _PLUGIN_DIR)
+            if private:
+                return _err(
+                    f"{said!r} cannot be scanned: {private}. Scan the "
+                    "folder the user named, such as Downloads.")
         vision_mode = parsed.get("vision", "auto")
         if vision_mode not in ("off", "auto", "always"):
             return _err("vision must be 'off', 'auto', or 'always'.")
@@ -489,14 +546,20 @@ def organizer_scan(args, **kwargs) -> str:
 
         skipped: list[dict] = []
         left_out: list[int] = []
+        not_read: list[str] = []
 
         def skip(name, reason):
             skipped.append({"name": name, "reason": reason})
 
         shared = {"vision": vision, "vision_mode": vision_mode,
-                  "on_progress": progress, "seen": seen, "on_skip": skip}
+                  "on_progress": progress, "seen": seen, "on_skip": skip,
+                  "on_left_out": left_out.append,
+                  "on_unsupported": not_read.append}
         audit_log = _path(parsed, "audit_log")
         store = look_only = None
+        # New folders go inside the Drive folder that was scanned, the way
+        # they do for a folder on this computer.
+        root = {"drive_root": drive_folder_id} if drive_folder_id else {}
         if drive_folder_id:
             # Working copies stay inside the plugin's data folder too, and
             # go once they are read, unless a folder was asked for.
@@ -517,13 +580,17 @@ def organizer_scan(args, **kwargs) -> str:
         else:
             limit = parsed.get("limit")
             results = scan_local_folder(
-                folder, audit_log, on_left_out=left_out.append,
+                folder, audit_log,
                 limit=int(limit) if limit is not None else None, **shared)
             results, store, look_only = local_drive.register(folder, results)
             source = f"local folder {folder}"
 
-        summary = {**_results_summary(results), "files_skipped": len(skipped)}
-        warning = _scan_warning(summary, skipped)
+        summary = {**_results_summary(results), "files_skipped": len(skipped),
+                   "files_not_read": len(not_read)}
+        warning = _scan_warning(
+            summary, skipped, not_read, sum(left_out),
+            "PNG, JPG and WebP pictures" if drive_folder_id
+            else "PNG, JPG and WebP pictures and PDFs")
         if skipped and not results:
             # Every file failed: that is a broken setup, not an empty folder.
             activity.fail(warning)
@@ -539,12 +606,18 @@ def organizer_scan(args, **kwargs) -> str:
                 "action": "propose-only (read-only scan)",
                 "vision_mode": vision_mode,
                 **({"store": store} if store else {}),
+                **({"look_only": look_only} if look_only else {}),
+                **root,
                 **summary,
-                "results": [r.model_dump() for r in results],
+                "not_read": not_read,
+                "not_scanned": sum(left_out),
+                "results": [durable_result(r) for r in results],
             })
         if proposals_path:
             write_proposals(results, proposals_path, source=source,
-                            store=store)
+                            store=store, look_only=look_only,
+                            not_read=not_read, not_scanned=sum(left_out) or None,
+                            **root)
         if seen is not None:
             seen.save()
         activity.finish(warning)
@@ -553,6 +626,7 @@ def organizer_scan(args, **kwargs) -> str:
             "warning": warning, "skipped": skipped,
             "report_path": report_path, "proposals_path": proposals_path,
             **({"not_scanned": left_out[0]} if left_out else {}),
+            **({"not_read": not_read[:_NAMES_SHOWN]} if not_read else {}),
             **({"look_only": f"Files in this folder can be scanned but not "
                              f"moved: {look_only}."} if look_only else {}),
             **summary,
@@ -561,6 +635,21 @@ def organizer_scan(args, **kwargs) -> str:
     except Exception as exc:  # noqa: BLE001 - handlers never raise
         if activity is not None:
             activity.fail(f"Scan stopped: {exc}")
+        if _CORE and isinstance(exc, drive_channel.DriveAuthError):
+            return _err(f"organizer_scan failed: {exc}", what_now=(
+                "Tell the user Google Drive is not signed in for the "
+                "Organizer, and stop. If Drive is already connected in "
+                "Hermes, say that this is a separate sign-in: Hermes keeps "
+                "one grant per plugin, and the Organizer cannot reuse the "
+                "connector's. The one-sign-in path is: put the Organizer's "
+                "Google client in Hermes, then run `hermes auth add "
+                "hermes-organizer:google-drive` once. After that, Drive "
+                "scans use that grant and do not ask again. If they would "
+                "rather not set Drive up, name a folder on the computer "
+                "Hermes runs on, which needs no sign-in. Do not look for "
+                "another sign-in, key or token to use. Do not download the "
+                "files with another tool to scan them here: the names would "
+                "be for the copies, and the copies cannot be moved."))
         return _err(f"organizer_scan failed: {exc}")
 
 
@@ -586,7 +675,11 @@ def organizer_propose(args, **kwargs) -> str:
                    for r in payload.get("results", [])]
         doc = write_proposals(results, proposals_path,
                               source=payload.get("source", ""),
-                              store=payload.get("store"))
+                              store=payload.get("store"),
+                              look_only=payload.get("look_only"),
+                              drive_root=payload.get("drive_root"),
+                              not_read=payload.get("not_read"),
+                              not_scanned=payload.get("not_scanned"))
         return _ok({
             "proposals_path": proposals_path,
             "entries": len(doc["proposals"]),
@@ -681,12 +774,13 @@ def organizer_execute(args, **kwargs) -> str:
         approvals_path = _path(parsed, "approvals_path")
         if not proposals_path or not approvals_path:
             return _err("Pass 'proposals_path' and 'approvals_path'.")
-        root_folder_id = parsed.get("root_folder_id", "root")
         do_execute = _flag(parsed, "execute")
         proposals_doc = load_proposals(proposals_path)
         approvals_doc = load_approvals(approvals_path)
+        root_folder_id = root_for(proposals_doc, parsed.get("root_folder_id"))
         drive = local_drive.writer_for(proposals_doc.get("store"))
-        where = _where(proposals_doc.get("store"))
+        where = {**_where(proposals_doc.get("store")),
+                 **_inside(proposals_doc, root_folder_id)}
         log_path = _path(parsed, "log_path", local_drive.log_name(
             drive.store["root"]) if drive.store else workspace.DEFAULT_LOG)
         if not do_execute:
@@ -852,6 +946,12 @@ def organizer_report(args, **kwargs) -> str:
         image_dirs = parsed.get("image_dir") or parsed.get("image_dirs") or []
         if isinstance(image_dirs, str):
             image_dirs = [image_dirs]
+        for image_dir in image_dirs:
+            private = workspace.private_scan_reason(image_dir, _PLUGIN_DIR)
+            if private:
+                return _err(
+                    f"organizer_report refused: {image_dir!r} cannot be "
+                    f"read for pictures: {private}.")
         reports = []
         for path in scan_reports:
             with open(workspace.resolve(path), encoding="utf-8") as fh:

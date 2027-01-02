@@ -62,12 +62,14 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # Scan a local folder, or a Drive folder by ID. Read-only.
 .venv/bin/python run_scan.py --dir ~/Downloads --proposals proposals.json
+# A missing folder prints how to pass --dir, not a traceback.
 .venv/bin/python run_scan.py --folder <drive-folder-id> --limit 50 --proposals proposals.json
 
 # Keep looking for new files every hour. Still read-only.
 .venv/bin/python run_scan.py --folder <drive-folder-id> --watch 3600 --proposals proposals.json
 
 # Approve: copy the file, set "approved": true on the entries you accept.
+# Files left false are skipped; the approved ones still run.
 cp proposals.json approvals.json
 
 # Preview, then run, check, and undo.
@@ -81,7 +83,7 @@ A real `--execute` asks you to type `yes`, unless you pass `--yes` yourself. Dry
 
 For a folder on your computer the log is `execution-log-local-<id>.jsonl`; the run prints its name.
 
-Every proposal in a proposals file must be approved for it to run. To run part of a scan by hand, remove the entries you do not want from both files; the page and the tools do this for you.
+A CLI run moves only the files marked approved. Leave the rest false to skip them. The page and the tools do the same by writing a smaller batch.
 
 ## What it recognizes
 
@@ -91,9 +93,11 @@ Every proposal in a proposals file must be approved for it to run. To run part o
 | Legal & Personal Identity | Contract, ID Documentation, Property Record |
 | Technical & Work Assets | Architecture Diagram, Whiteboard Brainstorm, Code Screenshot, Domain Research, Brand Assets, Product Photo |
 
+A file that already has a clear name keeps it and gets only a folder. Crypto Transaction is for real transactions: news, charts and memes about crypto go to human review.
+
 ## Limits
 
-- On your computer, files move only inside the folder that was scanned, and only those directly in it: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
+- Files move only inside the folder that was scanned, on your computer or on Drive, and only those directly in it: `Downloads/IMG_0042.jpg` goes to `Downloads/Finance/Receipts/2026/`. System folders, the top of a drive and Hermes's own folder can be scanned but not changed.
 - Undo leaves the folders it made, empty. It will not put back a file you edited after it moved.
 - Drive scans cover images. PDFs are read in local scans, and need `pdf2image` and poppler.
 - OCR and the category keywords are English.
@@ -121,6 +125,7 @@ Edit the core in `hermes_organizer/`, then run `python scripts/build_plugin_core
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it works, and what the approval model does and does not protect against
-- [CHANGELOG.md](CHANGELOG.md) · [docs/HISTORY.md](docs/HISTORY.md) · [rules every change follows](docs/REVIEW_RULES.md)
+- [CHANGELOG.md](CHANGELOG.md) · [docs/HISTORY.md](docs/HISTORY.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) · [docs/REVIEW_RULES.md](docs/REVIEW_RULES.md) · [SECURITY.md](SECURITY.md)
 
 MIT license.

@@ -174,6 +174,7 @@ def _summarize(doc: dict) -> dict:
         "actionable": len(actionable),
         "approved": sum(1 for e in actionable if e.get("approved") is True),
         "flagged_for_review": len(entries) - len(actionable),
+        "look_only": bool(doc.get("look_only")) if isinstance(doc, dict) else False,
     }
 
 
@@ -434,7 +435,11 @@ def _build_board(file: str | None) -> dict:
         out["log_file"] = _latest_log_of(files["logs"], store)
     elif out["log_file"]:
         store = _log_store(out["log_file"])
-    out["place"] = "computer" if store else "drive"
+    # Why nothing in this scan can be approved, or None.
+    out["look_only"] = doc.get("look_only") if chosen else None
+    out["not_read"] = list(doc.get("not_read") or []) if chosen else []
+    out["not_scanned"] = int(doc.get("not_scanned") or 0) if chosen else 0
+    out["place"] = "computer" if store or out["look_only"] else "drive"
     if out["log_file"]:
         with contextlib.suppress(OSError, ValueError):
             out["undoable"] = len(tools_mod.board.active_records(

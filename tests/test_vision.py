@@ -261,6 +261,14 @@ def test_a_redirect_is_refused_before_the_key_follows(monkeypatch):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
+            # Read the body before answering, as a real server does. If
+            # the answer (and the close) came first, Windows can drop the
+            # connection while the client is still sending, and the client
+            # sees ConnectionAbortedError (WinError 10053) instead of the
+            # 307.
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
             seen.append((self.path, self.headers.get("x-goog-api-key")))
             if self.path.startswith("/start"):
                 self.send_response(307)
@@ -284,12 +292,25 @@ def test_a_redirect_is_refused_before_the_key_follows(monkeypatch):
         req = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}/start", data=b"{}",
             headers={"x-goog-api-key": FAKE_KEY}, method="POST")
-        with pytest.raises(urllib.error.HTTPError) as info:
+        try:
             ocr._open_keyed(req, timeout=10)
-        assert "redirect refused" in str(info.value)
+        except urllib.error.HTTPError as exc:
+            assert "redirect refused" in str(exc)
+        except OSError:
+            # The connection dropped before the answer arrived. That is
+            # still a refusal: nothing was followed. The check that
+            # matters is below.
+            pass
+        else:
+            raise AssertionError("the redirect was followed")
     finally:
         server.shutdown()
+    # The safety property: /start got the key, and the redirect target
+    # never received a request, so it never saw the key.
     assert seen == [("/start", FAKE_KEY)]
+    assert not any(path.startswith("/elsewhere") for path, _ in seen)
+    assert not any(key == FAKE_KEY for path, key in seen
+                   if not path.startswith("/start"))
 
 
 # --- bridge: downscale ---
